@@ -1,0 +1,18 @@
+import { Router } from 'express';
+import statusRoutes from '../api/v1/Status/Status.routes.mjs';
+
+const router = Router();
+
+// Infrastructure health probes
+router.use('/health', statusRoutes);
+
+// Versioned API routers
+const v1Router = Router();
+v1Router.use('/health', statusRoutes);
+
+const v2Router = Router();
+
+router.use('/api/v1', v1Router);
+router.use('/api/v2', v2Router);
+
+export default router;

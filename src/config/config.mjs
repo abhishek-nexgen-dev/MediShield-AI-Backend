@@ -1,0 +1,150 @@
+import Joi from 'joi';
+import './dotenv.config.mjs';
+
+const VALID_ENVS = ['development', 'test', 'staging', 'production'];
+const VALID_LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace'];
+
+const envBoolean = (defaultValue) =>
+  Joi.boolean()
+    .truthy('1', 'yes', 'TRUE', 'YES')
+    .falsy('0', 'no', 'FALSE', 'NO')
+    .default(defaultValue);
+
+const envSchema = Joi.object({
+  NODE_ENV: Joi.string()
+    .valid(...VALID_ENVS)
+    .default('development'),
+  APP_ENV: Joi.string()
+    .valid(...VALID_ENVS)
+    .optional(),
+  APP_NAME: Joi.string().trim().min(1).default('medishield-api'),
+  HOST: Joi.string().trim().min(1).default('127.0.0.1'),
+  PORT: Joi.number().integer().min(1).max(65535).default(4000),
+  DEMO_MODE: envBoolean(true),
+  LOG_LEVEL: Joi.string()
+    .valid(...VALID_LOG_LEVELS)
+    .default('info'),
+
+  CORS_ALLOWED_ORIGINS: Joi.string().allow('').default('http://localhost:3000'),
+
+  DATABASE_URL: Joi.string().trim().allow('').optional(),
+  DB_HOST: Joi.string().trim().allow('').default('localhost'),
+  DB_PORT: Joi.number().integer().min(1).max(65535).default(5432),
+  DB_NAME: Joi.string().trim().allow('').default('medishield'),
+  DB_USER: Joi.string().trim().allow('').default('postgres'),
+  DB_PASSWORD: Joi.string().allow('').default('postgres'),
+  DB_SCHEMA: Joi.string()
+    .trim()
+    .allow('')
+    .pattern(/^[a-zA-Z_][a-zA-Z0-9_]*$/)
+    .default('medishield')
+    .messages({
+      'string.pattern.base': 'DB_SCHEMA must be a valid PostgreSQL schema identifier',
+    }),
+
+  DB_SSL: envBoolean(false),
+  DB_SSL_REJECT_UNAUTHORIZED: envBoolean(true),
+  DB_POOL_MIN: Joi.number().integer().min(0).max(100).default(2),
+  DB_POOL_MAX: Joi.number().integer().min(1).max(200).default(10),
+  DB_IDLE_TIMEOUT_MS: Joi.number().integer().min(0).default(30000),
+  DB_CONNECTION_TIMEOUT_MS: Joi.number().integer().min(0).default(5000),
+  DB_STATEMENT_TIMEOUT_MS: Joi.number().integer().min(0).default(10000),
+
+  JWT_ACCESS_TTL: Joi.string().trim().min(1).default('15m'),
+  JWT_REFRESH_TTL: Joi.string().trim().min(1).default('7d'),
+  JWT_SIGNING_KEY_FILE: Joi.string().trim().allow('').optional(),
+  IDENTIFIER_HMAC_KEY_FILE: Joi.string().trim().allow('').optional(),
+})
+  .unknown(true)
+  .custom((value, helpers) => {
+    if (value.DB_POOL_MIN > value.DB_POOL_MAX) {
+      return helpers.message(
+        `DB_POOL_MIN (${value.DB_POOL_MIN}) cannot exceed DB_POOL_MAX (${value.DB_POOL_MAX})`
+      );
+    }
+
+    const hasUrl = Boolean(value.DATABASE_URL);
+    const hasFields = Boolean(value.DB_HOST && value.DB_NAME && value.DB_USER);
+    if (!hasUrl && !hasFields) {
+      return helpers.message(
+        'Database configuration requires DATABASE_URL or DB_HOST, DB_NAME, and DB_USER'
+      );
+    }
+
+    return value;
+  });
+
+const { error, value: env } = envSchema.validate(process.env, {
+  abortEarly: false,
+  convert: true,
+});
+
+if (error) {
+  const details = error.details.map((detail) => `  - ${detail.message}`).join('\n');
+  throw new Error(`Invalid environment configuration:\n${details}`);
+}
+
+const appEnv = env.APP_ENV ?? env.NODE_ENV;
+const allowedOrigins = env.CORS_ALLOWED_ORIGINS
+  ? env.CORS_ALLOWED_ORIGINS.split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean)
+  : ['http://localhost:3000'];
+
+/**
+ * Recursively freeze an object so runtime code cannot mutate configuration.
+ * @template T
+ * @param {T} obj
+ * @returns {T}
+ */
+function deepFreeze(obj) {
+  if (obj && typeof obj === 'object' && !Object.isFrozen(obj)) {
+    Object.freeze(obj);
+    for (const val of Object.values(obj)) {
+      deepFreeze(val);
+    }
+  }
+  return obj;
+}
+
+export const config = deepFreeze({
+  app: {
+    name: env.APP_NAME,
+    env: appEnv,
+    nodeEnv: env.NODE_ENV,
+    host: env.HOST,
+    port: env.PORT,
+    demoMode: process.env.DEMO_MODE === undefined ? appEnv !== 'production' : env.DEMO_MODE,
+    logLevel: env.LOG_LEVEL,
+    isProduction: appEnv === 'production',
+    isDevelopment: appEnv === 'development',
+    isTest: appEnv === 'test',
+  },
+  cors: {
+    allowedOrigins,
+  },
+  db: {
+    connectionString: env.DATABASE_URL || undefined,
+    host: env.DB_HOST,
+    port: env.DB_PORT,
+    database: env.DB_NAME,
+    user: env.DB_USER,
+    password: env.DB_PASSWORD,
+    schema: env.DB_SCHEMA,
+    ssl: env.DB_SSL,
+    sslRejectUnauthorized: env.DB_SSL_REJECT_UNAUTHORIZED,
+    poolMin: env.DB_POOL_MIN,
+    poolMax: env.DB_POOL_MAX,
+    idleTimeoutMs: env.DB_IDLE_TIMEOUT_MS,
+    connectionTimeoutMs: env.DB_CONNECTION_TIMEOUT_MS,
+    statementTimeoutMs: env.DB_STATEMENT_TIMEOUT_MS,
+  },
+  security: {
+    jwtAccessTtl: env.JWT_ACCESS_TTL,
+    jwtRefreshTtl: env.JWT_REFRESH_TTL,
+    jwtSigningKeyFile: env.JWT_SIGNING_KEY_FILE || undefined,
+    identifierHmacKeyFile: env.IDENTIFIER_HMAC_KEY_FILE || undefined,
+  },
+});
+
+export default config;
