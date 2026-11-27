@@ -248,4 +248,211 @@ describe('Platform Super Admin — Approve & Reject Hospital Applications', () =
     expect(mockSendMail).toHaveBeenCalledTimes(1);
     expect(mockSendMail.mock.calls[0][0].html).toContain('Missing registration certificate');
   });
+
+  it('accepts application via POST /hospital-applications/:applicationId/accept', async () => {
+    mockSuperAdminAuth();
+    mockClientQuery.mockImplementation(async (sql) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM hospital_applications')) {
+        return {
+          rowCount: 1,
+          rows: [
+            {
+              id: APP_ID,
+              legal_name: 'Apex Care Hospital Pvt Ltd',
+              display_name: 'Apex Care Hospital',
+              contact_name: 'Dr. Priya',
+              contact_email: 'admin@apexcare.local',
+              requested_role: 'HOSPITAL_ADMIN',
+              city: 'Pune',
+              country_code: 'IN',
+              timezone: 'Asia/Kolkata',
+              status: 'SUBMITTED',
+              version: 1,
+              created_by: APPLICANT_ID,
+            },
+          ],
+        };
+      }
+      if (text.includes('INSERT INTO hospitals')) {
+        return {
+          rowCount: 1,
+          rows: [
+            {
+              id: HOSPITAL_ID,
+              code: 'HOSP-112233',
+              display_name: 'Apex Care Hospital',
+              status: 'ACTIVE',
+              version: 1,
+            },
+          ],
+        };
+      }
+      if (text.includes('SELECT id FROM roles')) {
+        return { rowCount: 1, rows: [{ id: 'role-hospital-admin' }] };
+      }
+      if (text.includes('INSERT INTO memberships')) {
+        return {
+          rowCount: 1,
+          rows: [
+            { id: 'mem-1', hospital_id: HOSPITAL_ID, user_id: APPLICANT_ID, status: 'ACTIVE' },
+          ],
+        };
+      }
+      if (text.includes('UPDATE hospital_applications')) {
+        return {
+          rowCount: 1,
+          rows: [
+            { id: APP_ID, status: 'PROVISIONED', requested_role: 'HOSPITAL_ADMIN', version: 2 },
+          ],
+        };
+      }
+      return { rowCount: 1, rows: [] };
+    });
+
+    const res = await request(app)
+      .post(`/api/v1/platform/hospital-applications/${APP_ID}/accept`)
+      .set('Authorization', `Bearer ${makeSuperAdminToken()}`)
+      .send({});
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.application.status).toBe('PROVISIONED');
+    expect(res.body.data.hospital.code).toBe('HOSP-112233');
+    expect(res.body.data.membership.role).toBe('HOSPITAL_ADMIN');
+    expect(mockSendMail).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects application via POST /hospital-applications/:applicationId/reject', async () => {
+    mockSuperAdminAuth();
+    mockClientQuery.mockImplementation(async (sql) => {
+      const text = String(sql);
+      if (text.includes('SELECT * FROM hospital_applications')) {
+        return {
+          rowCount: 1,
+          rows: [
+            {
+              id: APP_ID,
+              legal_name: 'Apex Care Hospital Pvt Ltd',
+              display_name: 'Apex Care Hospital',
+              contact_name: 'Dr. Priya',
+              contact_email: 'admin@apexcare.local',
+              requested_role: 'HOSPITAL_ADMIN',
+              status: 'SUBMITTED',
+              version: 1,
+              created_by: APPLICANT_ID,
+            },
+          ],
+        };
+      }
+      if (text.includes('UPDATE hospital_applications')) {
+        return {
+          rowCount: 1,
+          rows: [{ id: APP_ID, status: 'REJECTED', requested_role: 'HOSPITAL_ADMIN', version: 2 }],
+        };
+      }
+      return { rowCount: 1, rows: [] };
+    });
+
+    const res = await request(app)
+      .post(`/api/v1/platform/hospital-applications/${APP_ID}/reject`)
+      .set('Authorization', `Bearer ${makeSuperAdminToken()}`)
+      .send({ reason: 'Invalid license number' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.application.status).toBe('REJECTED');
+    expect(mockSendMail).toHaveBeenCalledTimes(1);
+    expect(mockSendMail.mock.calls[0][0].html).toContain('Invalid license number');
+  });
+
+  it('lists all hospitals via GET /api/v1/platform/hospitals', async () => {
+    mockPoolQuery.mockImplementation(async (sql) => {
+      const text = String(sql);
+      if (text.includes('FROM users')) {
+        return {
+          rowCount: 1,
+          rows: [
+            {
+              id: SUPER_ADMIN_ID,
+              email: 'superadmin@medishield.local',
+              status: 'ACTIVE',
+              access_version: 1,
+            },
+          ],
+        };
+      }
+      if (text.includes('FROM platform_role_assignments')) {
+        return { rowCount: 1, rows: [{ code: 'PLATFORM_ADMIN' }] };
+      }
+      if (text.includes('FROM hospitals')) {
+        return {
+          rowCount: 2,
+          rows: [
+            { id: HOSPITAL_ID, code: 'HOSP-112233', display_name: 'Apex Care', status: 'ACTIVE' },
+            {
+              id: '44444444-4444-4444-8444-444444444444',
+              code: 'HOSP-445566',
+              display_name: 'City Care',
+              status: 'ACTIVE',
+            },
+          ],
+        };
+      }
+      return { rowCount: 0, rows: [] };
+    });
+
+    const res = await request(app)
+      .get('/api/v1/platform/hospitals')
+      .set('Authorization', `Bearer ${makeSuperAdminToken()}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.items).toHaveLength(2);
+  });
+
+  it('gets a hospital by ID via GET /api/v1/platform/hospitals/:hospitalId and returns 404 when missing', async () => {
+    mockPoolQuery.mockImplementation(async (sql, params) => {
+      const text = String(sql);
+      if (text.includes('FROM users')) {
+        return {
+          rowCount: 1,
+          rows: [
+            {
+              id: SUPER_ADMIN_ID,
+              email: 'superadmin@medishield.local',
+              status: 'ACTIVE',
+              access_version: 1,
+            },
+          ],
+        };
+      }
+      if (text.includes('FROM platform_role_assignments')) {
+        return { rowCount: 1, rows: [{ code: 'PLATFORM_ADMIN' }] };
+      }
+      if (text.includes('FROM hospitals')) {
+        if (params?.[0] === HOSPITAL_ID) {
+          return {
+            rowCount: 1,
+            rows: [
+              { id: HOSPITAL_ID, code: 'HOSP-112233', display_name: 'Apex Care', status: 'ACTIVE' },
+            ],
+          };
+        }
+        return { rowCount: 0, rows: [] };
+      }
+      return { rowCount: 0, rows: [] };
+    });
+
+    const foundRes = await request(app)
+      .get(`/api/v1/platform/hospitals/${HOSPITAL_ID}`)
+      .set('Authorization', `Bearer ${makeSuperAdminToken()}`);
+
+    expect(foundRes.status).toBe(200);
+    expect(foundRes.body.data.id).toBe(HOSPITAL_ID);
+
+    const missingRes = await request(app)
+      .get('/api/v1/platform/hospitals/55555555-5555-4555-8555-555555555555')
+      .set('Authorization', `Bearer ${makeSuperAdminToken()}`);
+
+    expect(missingRes.status).toBe(404);
+    expect(missingRes.body.error.code).toBe('HOSPITAL_NOT_FOUND');
+  });
 });

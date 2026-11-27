@@ -155,7 +155,7 @@ export async function reviewHospitalApplication({
     }
 
     const current = appRes.rows[0];
-    if (current.version !== expectedVersion) {
+    if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new ApiError(409, 'VERSION_CONFLICT', 'Hospital application version mismatch.', {
         details: { currentVersion: current.version },
       });
@@ -391,9 +391,38 @@ export async function reviewHospitalApplication({
 }
 
 /**
+ * Get a single hospital onboarding application by ID.
+ */
+export async function getHospitalApplicationById(applicationId) {
+  await ensureHospitalSchema();
+
+  const result = await query(
+    `
+    SELECT
+      id, legal_name, display_name, business_reference, registration_authority,
+      contact_name, contact_email, contact_phone, requested_role,
+      address_line1, address_line2, city, state, postal_code, country_code, timezone,
+      status, version, submitted_at, decided_at, created_by, created_at, updated_at
+    FROM hospital_applications
+    WHERE id = $1
+    LIMIT 1
+    `,
+    [applicationId]
+  );
+
+  if (result.rowCount === 0) {
+    throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Hospital application not found.');
+  }
+
+  return result.rows[0];
+}
+
+/**
  * List hospitals on the platform.
  */
 export async function listHospitals({ limit, offset, status }) {
+  await ensureHospitalSchema();
+
   const params = [];
   let where = '';
   if (status) {
@@ -414,6 +443,33 @@ export async function listHospitals({ limit, offset, status }) {
   );
 
   return { items: result.rows, limit, offset };
+}
+
+/**
+ * Get a single hospital by ID for Super Admin inspection.
+ */
+export async function getHospitalById(hospitalId) {
+  await ensureHospitalSchema();
+
+  const result = await query(
+    `
+    SELECT
+      id, application_id, code, legal_name, display_name, business_reference,
+      registration_authority, contact_email, contact_phone, website_url,
+      address_line1, address_line2, city, state, postal_code, country_code, timezone,
+      status, access_version, version, activated_at, archived_at, created_at, updated_at
+    FROM hospitals
+    WHERE id = $1
+    LIMIT 1
+    `,
+    [hospitalId]
+  );
+
+  if (result.rowCount === 0) {
+    throw new ApiError(404, 'HOSPITAL_NOT_FOUND', 'Hospital not found.');
+  }
+
+  return result.rows[0];
 }
 
 /**

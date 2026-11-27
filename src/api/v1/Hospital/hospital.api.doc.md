@@ -249,3 +249,38 @@ Soft-deletes (archives) a hospital, increments `access_version`, and records sta
   }
 }
 ```
+
+---
+
+## 6. Super Admin — Accept Application by ID
+
+Convenience endpoint to approve and provision a hospital application by ID.
+
+- **Method & Path:** `POST /api/v1/platform/hospital-applications/:applicationId/accept`
+- **Auth:** `Authorization: Bearer <super_admin_access_token>` (`PLATFORM_ADMIN`)
+- **Request Body (`application/json`):**
+  - `reason` (string, optional, default `"Application approved by Super Admin."`)
+  - `expectedVersion` (integer, optional)
+- **Success Response (`200 OK`):** Same as `review` with `decision: "APPROVED"` (provisions hospital, activates user + `HOSPITAL_ADMIN` membership, sends approval email).
+
+---
+
+## 7. Super Admin — Reject Application by ID
+
+Convenience endpoint to reject a hospital application by ID.
+
+- **Method & Path:** `POST /api/v1/platform/hospital-applications/:applicationId/reject`
+- **Auth:** `Authorization: Bearer <super_admin_access_token>` (`PLATFORM_ADMIN`)
+- **Request Body (`application/json`):**
+  - `reason` (string, required, 3–1000 chars)
+  - `expectedVersion` (integer, optional)
+- **Success Response (`200 OK`):** Updates application status to `REJECTED` and sends rejection email with `reason`.
+
+---
+
+## 8. Super Admin — Get Application, List Hospitals, Get Hospital by ID
+
+- **Get Application by ID:** `GET /api/v1/platform/hospital-applications/:applicationId` (`PLATFORM_ADMIN`)
+- **Get All Hospitals:** `GET /api/v1/platform/hospitals?limit=25&offset=0&status=ACTIVE` (`PLATFORM_ADMIN`)
+- **Get Hospital by ID:** `GET /api/v1/platform/hospitals/:hospitalId` (`PLATFORM_ADMIN`)
+  - Returns `200 OK` with hospital details, or `404 HOSPITAL_NOT_FOUND` if missing.

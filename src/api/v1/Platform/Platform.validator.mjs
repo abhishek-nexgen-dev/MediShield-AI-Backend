@@ -43,6 +43,26 @@ export const reviewApplicationSchema = {
   }),
 };
 
+export const acceptApplicationSchema = {
+  params: Joi.object({
+    applicationId: Joi.string().uuid().required(),
+  }),
+  body: Joi.object({
+    reason: Joi.string().trim().min(3).max(1000).default('Application approved by Super Admin.'),
+    expectedVersion: Joi.number().integer().min(1).optional(),
+  }),
+};
+
+export const rejectApplicationSchema = {
+  params: Joi.object({
+    applicationId: Joi.string().uuid().required(),
+  }),
+  body: Joi.object({
+    reason: Joi.string().trim().min(3).max(1000).required(),
+    expectedVersion: Joi.number().integer().min(1).optional(),
+  }),
+};
+
 export const hospitalIdParamSchema = {
   params: Joi.object({
     hospitalId: Joi.string().uuid().required(),

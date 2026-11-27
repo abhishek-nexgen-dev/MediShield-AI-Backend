@@ -21,6 +21,11 @@ export const listApplications = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, data);
 });
 
+export const getApplicationById = asyncHandler(async (req, res) => {
+  const data = await platformService.getHospitalApplicationById(req.params.applicationId);
+  return sendSuccess(res, 200, data);
+});
+
 export const reviewApplication = asyncHandler(async (req, res) => {
   const data = await platformService.reviewHospitalApplication({
     applicationId: req.params.applicationId,
@@ -33,8 +38,37 @@ export const reviewApplication = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, data);
 });
 
+export const acceptApplication = asyncHandler(async (req, res) => {
+  const data = await platformService.reviewHospitalApplication({
+    applicationId: req.params.applicationId,
+    decision: 'APPROVED',
+    reason: req.body.reason,
+    expectedVersion: req.body.expectedVersion,
+    actorId: req.auth.user.id,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, 200, data);
+});
+
+export const rejectApplication = asyncHandler(async (req, res) => {
+  const data = await platformService.reviewHospitalApplication({
+    applicationId: req.params.applicationId,
+    decision: 'REJECTED',
+    reason: req.body.reason,
+    expectedVersion: req.body.expectedVersion,
+    actorId: req.auth.user.id,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, 200, data);
+});
+
 export const listHospitals = asyncHandler(async (req, res) => {
   const data = await platformService.listHospitals(req.query);
+  return sendSuccess(res, 200, data);
+});
+
+export const getHospitalById = asyncHandler(async (req, res) => {
+  const data = await platformService.getHospitalById(req.params.hospitalId);
   return sendSuccess(res, 200, data);
 });
 

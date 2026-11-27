@@ -4,8 +4,12 @@ import { validate } from '../../../middleware/validate.middleware.mjs';
 import { PLATFORM_ADMIN_ROLE } from './Platform.constant.mjs';
 import * as platformController from './Platform.controller.mjs';
 import {
+  acceptApplicationSchema,
+  applicationIdParamSchema,
+  hospitalIdParamSchema,
   moderateUserSchema,
   paginationQuerySchema,
+  rejectApplicationSchema,
   restoreUserSchema,
   reviewApplicationSchema,
   superAdminLoginSchema,
@@ -27,13 +31,33 @@ router.get(
   validate(paginationQuerySchema),
   platformController.listApplications
 );
+router.get(
+  '/hospital-applications/:applicationId',
+  validate(applicationIdParamSchema),
+  platformController.getApplicationById
+);
 router.post(
   '/hospital-applications/:applicationId/review',
   validate(reviewApplicationSchema),
   platformController.reviewApplication
 );
+router.post(
+  '/hospital-applications/:applicationId/accept',
+  validate(acceptApplicationSchema),
+  platformController.acceptApplication
+);
+router.post(
+  '/hospital-applications/:applicationId/reject',
+  validate(rejectApplicationSchema),
+  platformController.rejectApplication
+);
 
 router.get('/hospitals', validate(paginationQuerySchema), platformController.listHospitals);
+router.get(
+  '/hospitals/:hospitalId',
+  validate(hospitalIdParamSchema),
+  platformController.getHospitalById
+);
 router.patch(
   '/hospitals/:hospitalId/status',
   validate(updateHospitalStatusSchema),

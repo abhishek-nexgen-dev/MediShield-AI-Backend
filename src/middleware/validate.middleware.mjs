@@ -25,6 +25,13 @@ export function validate(schemas) {
           path: d.path.join('.'),
           message: d.message,
         }));
+      } else if (key === 'query') {
+        Object.defineProperty(req, 'query', {
+          value,
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        });
       } else {
         req[key] = value;
       }
