@@ -102,6 +102,17 @@ describe('Platform Super Admin — Approve & Reject Hospital Applications', () =
     expect(res.body.error.code).toBe('UNAUTHORIZED');
   });
 
+  it('accepts accessToken via HttpOnly cookie on protected Super Admin routes', async () => {
+    mockSuperAdminAuth();
+
+    const res = await request(app)
+      .get('/api/v1/platform/dashboard')
+      .set('Cookie', [`accessToken=${makeSuperAdminToken()}`]);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveProperty('hospitalsByStatus');
+  });
+
   it('approves application, provisions hospital, activates user & HOSPITAL_ADMIN role, and sends email', async () => {
     mockSuperAdminAuth();
     mockClientQuery.mockImplementation(async (sql) => {
@@ -312,8 +323,7 @@ describe('Platform Super Admin — Approve & Reject Hospital Applications', () =
 
     const res = await request(app)
       .post(`/api/v1/platform/hospital-applications/${APP_ID}/accept`)
-      .set('Authorization', `Bearer ${makeSuperAdminToken()}`)
-      .send({});
+      .set('Authorization', `Bearer ${makeSuperAdminToken()}`);
 
     expect(res.status).toBe(200);
     expect(res.body.data.application.status).toBe('PROVISIONED');
@@ -383,6 +393,9 @@ describe('Platform Super Admin — Approve & Reject Hospital Applications', () =
       if (text.includes('FROM platform_role_assignments')) {
         return { rowCount: 1, rows: [{ code: 'PLATFORM_ADMIN' }] };
       }
+      if (text.includes('SELECT count(*)::int AS total FROM hospitals')) {
+        return { rowCount: 1, rows: [{ total: 2 }] };
+      }
       if (text.includes('FROM hospitals')) {
         return {
           rowCount: 2,
@@ -427,6 +440,9 @@ describe('Platform Super Admin — Approve & Reject Hospital Applications', () =
       if (text.includes('FROM platform_role_assignments')) {
         return { rowCount: 1, rows: [{ code: 'PLATFORM_ADMIN' }] };
       }
+      if (text.includes('SELECT count(*)::int AS total FROM hospitals')) {
+        return { rowCount: 1, rows: [{ total: 2 }] };
+      }
       if (text.includes('FROM hospitals')) {
         if (params?.[0] === HOSPITAL_ID) {
           return {
@@ -454,5 +470,29 @@ describe('Platform Super Admin — Approve & Reject Hospital Applications', () =
 
     expect(missingRes.status).toBe(404);
     expect(missingRes.body.error.code).toBe('HOSPITAL_NOT_FOUND');
+  });
+
+  it('archives/deletes a hospital via DELETE /api/v1/platform/hospitals/:hospitalId without requiring body', async () => {
+    mockSuperAdminAuth();
+    mockClientQuery.mockImplementation(async (sql) => {
+      const text = String(sql);
+      if (text.includes('SELECT id, status, version FROM hospitals')) {
+        return { rowCount: 1, rows: [{ id: HOSPITAL_ID, status: 'ACTIVE', version: 1 }] };
+      }
+      if (text.includes('UPDATE hospitals')) {
+        return {
+          rowCount: 1,
+          rows: [{ id: HOSPITAL_ID, code: 'HOSP-112233', status: 'ARCHIVED', version: 2 }],
+        };
+      }
+      return { rowCount: 1, rows: [] };
+    });
+
+    const res = await request(app)
+      .delete(`/api/v1/platform/hospitals/${HOSPITAL_ID}`)
+      .set('Authorization', `Bearer ${makeSuperAdminToken()}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('ARCHIVED');
   });
 });

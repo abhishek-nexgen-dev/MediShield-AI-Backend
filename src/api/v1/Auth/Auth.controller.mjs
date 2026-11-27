@@ -1,5 +1,10 @@
 import { sendSuccess } from '../../../utils/ApiResponse.mjs';
 import { asyncHandler } from '../../../utils/asyncHandler.mjs';
+import {
+  clearAuthCookies,
+  parseCookies,
+  setAuthCookiesAndHeader,
+} from '../../../utils/cookie.utils.mjs';
 import * as authService from './Auth.service.mjs';
 
 export const login = asyncHandler(async (req, res) => {
@@ -11,23 +16,38 @@ export const login = asyncHandler(async (req, res) => {
     ip: req.ip,
     requestId: req.requestId,
   });
+  setAuthCookiesAndHeader(res, {
+    accessToken: data.accessToken,
+    refreshToken: data.refreshToken,
+  });
   return sendSuccess(res, 200, data);
 });
 
 export const refresh = asyncHandler(async (req, res) => {
+  const cookies = req.cookies ?? parseCookies(req.headers.cookie);
+  const refreshToken = req.body?.refreshToken || cookies.refreshToken;
+
   const data = await authService.refreshSession({
-    refreshToken: req.body.refreshToken,
+    refreshToken,
     requestId: req.requestId,
+  });
+  setAuthCookiesAndHeader(res, {
+    accessToken: data.accessToken,
+    refreshToken: data.refreshToken,
   });
   return sendSuccess(res, 200, data);
 });
 
 export const logout = asyncHandler(async (req, res) => {
+  const cookies = req.cookies ?? parseCookies(req.headers.cookie);
+  const refreshToken = req.body?.refreshToken || cookies.refreshToken;
+
   const data = await authService.logout({
     userId: req.auth.user.id,
-    refreshToken: req.body?.refreshToken,
+    refreshToken,
     requestId: req.requestId,
   });
+  clearAuthCookies(res);
   return sendSuccess(res, 200, data);
 });
 

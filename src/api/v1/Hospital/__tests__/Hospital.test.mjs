@@ -56,7 +56,7 @@ function makeHospitalAdminToken() {
   });
 }
 
-function mockAuthQueries({ hasHospitalAdminMembership = true } = {}) {
+function mockAuthQueries({ hasHospitalAdminMembership = true, isPlatformAdmin = false } = {}) {
   mockPoolQuery.mockImplementation(async (sql) => {
     const text = String(sql);
     if (text.includes('FROM users')) {
@@ -74,7 +74,9 @@ function mockAuthQueries({ hasHospitalAdminMembership = true } = {}) {
       };
     }
     if (text.includes('FROM platform_role_assignments')) {
-      return { rowCount: 0, rows: [] };
+      return isPlatformAdmin
+        ? { rowCount: 1, rows: [{ code: 'PLATFORM_ADMIN' }] }
+        : { rowCount: 0, rows: [] };
     }
     if (text.includes('FROM memberships')) {
       return hasHospitalAdminMembership
@@ -107,17 +109,22 @@ describe('Hospital API — Create, Get, Update Profile, Delete', () => {
 
   describe('GET /api/v1/hospitals (Public List)', () => {
     it('returns 200 without auth containing only id, display_name, city, state, status', async () => {
-      mockPoolQuery.mockResolvedValueOnce({
-        rowCount: 1,
-        rows: [
-          {
-            id: HOSPITAL_ID,
-            display_name: 'Apex Care Hospital',
-            city: 'Pune',
-            state: 'Maharashtra',
-            status: 'ACTIVE',
-          },
-        ],
+      mockPoolQuery.mockImplementation(async (sql) => {
+        if (String(sql).includes('SELECT count(*)')) {
+          return { rowCount: 1, rows: [{ total: 1 }] };
+        }
+        return {
+          rowCount: 1,
+          rows: [
+            {
+              id: HOSPITAL_ID,
+              display_name: 'Apex Care Hospital',
+              city: 'Pune',
+              state: 'Maharashtra',
+              status: 'ACTIVE',
+            },
+          ],
+        };
       });
 
       const res = await request(app).get('/api/v1/hospitals');
@@ -155,8 +162,8 @@ describe('Hospital API — Create, Get, Update Profile, Delete', () => {
     it('returns 409 when contactEmail already exists', async () => {
       mockClientQuery.mockImplementation(async (sql) => {
         const text = String(sql);
-        if (text.includes('SELECT id FROM users')) {
-          return { rowCount: 1, rows: [{ id: USER_ID }] };
+        if (text.includes('SELECT id, status FROM users')) {
+          return { rowCount: 1, rows: [{ id: USER_ID, status: 'ACTIVE' }] };
         }
         return { rowCount: 0, rows: [] };
       });
@@ -177,7 +184,7 @@ describe('Hospital API — Create, Get, Update Profile, Delete', () => {
     it('creates pending user and application with automatic HOSPITAL_ADMIN role', async () => {
       mockClientQuery.mockImplementation(async (sql) => {
         const text = String(sql);
-        if (text.includes('SELECT id FROM users')) {
+        if (text.includes('SELECT id, status FROM users')) {
           return { rowCount: 0, rows: [] };
         }
         if (text.includes('INSERT INTO users')) {
@@ -338,13 +345,21 @@ describe('Hospital API — Create, Get, Update Profile, Delete', () => {
   });
 
   describe('DELETE /api/v1/hospitals/:hospitalId (Delete / Archive)', () => {
+    it('returns 403 when non-Super-Admin (e.g. HOSPITAL_ADMIN) tries to delete hospital', async () => {
+      mockAuthQueries({ isPlatformAdmin: false });
+
+      const res = await request(app)
+        .delete(`/api/v1/hospitals/${HOSPITAL_ID}`)
+        .set('Authorization', `Bearer ${makeHospitalAdminToken()}`);
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN');
+    });
+
     it('returns 409 if hospital is already archived', async () => {
-      mockAuthQueries();
+      mockAuthQueries({ isPlatformAdmin: true });
       mockClientQuery.mockImplementation(async (sql) => {
         const text = String(sql);
-        if (text.includes('FROM memberships')) {
-          return { rowCount: 1, rows: [{ id: 'mem-1' }] };
-        }
         if (text.includes('SELECT id, status, version FROM hospitals')) {
           return { rowCount: 1, rows: [{ id: HOSPITAL_ID, status: 'ARCHIVED', version: 2 }] };
         }
@@ -360,13 +375,10 @@ describe('Hospital API — Create, Get, Update Profile, Delete', () => {
       expect(res.body.error.code).toBe('HOSPITAL_ALREADY_ARCHIVED');
     });
 
-    it('archives hospital and returns 200', async () => {
-      mockAuthQueries();
+    it('archives hospital and returns 200 for Super Admin', async () => {
+      mockAuthQueries({ isPlatformAdmin: true });
       mockClientQuery.mockImplementation(async (sql) => {
         const text = String(sql);
-        if (text.includes('FROM memberships')) {
-          return { rowCount: 1, rows: [{ id: 'mem-1' }] };
-        }
         if (text.includes('SELECT id, status, version FROM hospitals')) {
           return { rowCount: 1, rows: [{ id: HOSPITAL_ID, status: 'ACTIVE', version: 2 }] };
         }
@@ -396,6 +408,95 @@ describe('Hospital API — Create, Get, Update Profile, Delete', () => {
       expect(res.status).toBe(200);
       expect(res.body.data.status).toBe('ARCHIVED');
       expect(res.body.data.version).toBe(3);
+    });
+
+    it('archives hospital when passed applicationId instead of hospitalId', async () => {
+      mockAuthQueries({ isPlatformAdmin: true });
+      mockClientQuery.mockImplementation(async (sql) => {
+        const text = String(sql);
+        if (text.includes('SELECT id, status, version FROM hospitals')) {
+          return { rowCount: 1, rows: [{ id: HOSPITAL_ID, status: 'ACTIVE', version: 1 }] };
+        }
+        if (text.includes('UPDATE hospitals')) {
+          return {
+            rowCount: 1,
+            rows: [
+              {
+                id: HOSPITAL_ID,
+                code: 'HOSP-4F9A1C',
+                display_name: 'Apex Care Hospital',
+                status: 'ARCHIVED',
+                access_version: '2',
+                version: 2,
+              },
+            ],
+          };
+        }
+        return { rowCount: 1, rows: [] };
+      });
+
+      const res = await request(app)
+        .delete(`/api/v1/hospitals/${APP_ID}`)
+        .set('Authorization', `Bearer ${makeHospitalAdminToken()}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.id).toBe(HOSPITAL_ID);
+      expect(res.body.data.status).toBe('ARCHIVED');
+    });
+  });
+
+  describe('DELETE /api/v1/hospitals/applications/:applicationId (Delete Application)', () => {
+    it('returns 404 when application is not found', async () => {
+      mockClientQuery.mockResolvedValueOnce({ rowCount: 0, rows: [] });
+      mockClientQuery.mockResolvedValueOnce({ rowCount: 0, rows: [] });
+
+      const res = await request(app).delete(`/api/v1/hospitals/applications/${APP_ID}`);
+
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('APPLICATION_NOT_FOUND');
+    });
+
+    it('returns 409 when application is already PROVISIONED', async () => {
+      mockClientQuery.mockImplementation(async (sql) => {
+        if (String(sql).includes('SELECT id, legal_name')) {
+          return {
+            rowCount: 1,
+            rows: [
+              { id: APP_ID, legal_name: 'Apex Care', status: 'PROVISIONED', created_by: USER_ID },
+            ],
+          };
+        }
+        return { rowCount: 0, rows: [] };
+      });
+
+      const res = await request(app).delete(`/api/v1/hospitals/applications/${APP_ID}`);
+
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('APPLICATION_ALREADY_PROVISIONED');
+    });
+
+    it('deletes unprovisioned application and returns 200', async () => {
+      mockClientQuery.mockImplementation(async (sql) => {
+        const text = String(sql);
+        if (text.includes('SELECT id, legal_name')) {
+          return {
+            rowCount: 1,
+            rows: [
+              { id: APP_ID, legal_name: 'Apex Care', status: 'SUBMITTED', created_by: USER_ID },
+            ],
+          };
+        }
+        if (text.includes('SELECT 1 FROM hospital_applications')) {
+          return { rowCount: 0, rows: [] };
+        }
+        return { rowCount: 1, rows: [] };
+      });
+
+      const res = await request(app).delete(`/api/v1/hospitals/applications/${APP_ID}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.deleted).toBe(true);
+      expect(res.body.data.applicationId).toBe(APP_ID);
     });
   });
 });

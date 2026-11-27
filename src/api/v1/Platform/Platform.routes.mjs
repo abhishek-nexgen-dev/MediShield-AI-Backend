@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requirePlatformRole } from '../../../middleware/auth.middleware.mjs';
 import { validate } from '../../../middleware/validate.middleware.mjs';
+import { deleteHospitalSchema } from '../Hospital/Hospital.validator.mjs';
 import { PLATFORM_ADMIN_ROLE } from './Platform.constant.mjs';
 import * as platformController from './Platform.controller.mjs';
 import {
@@ -62,6 +63,11 @@ router.patch(
   '/hospitals/:hospitalId/status',
   validate(updateHospitalStatusSchema),
   platformController.updateHospitalStatus
+);
+router.delete(
+  '/hospitals/:hospitalId',
+  validate(deleteHospitalSchema),
+  platformController.deleteHospitalById
 );
 
 router.get('/users', validate(paginationQuerySchema), platformController.listUsers);

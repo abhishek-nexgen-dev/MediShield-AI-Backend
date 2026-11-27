@@ -14,7 +14,7 @@ export const loginSchema = {
 
 export const refreshSchema = {
   body: Joi.object({
-    refreshToken: Joi.string().trim().min(10).required(),
+    refreshToken: Joi.string().trim().min(10).optional(),
   }),
 };
 

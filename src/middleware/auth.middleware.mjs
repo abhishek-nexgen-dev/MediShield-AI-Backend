@@ -1,6 +1,7 @@
 import { query } from '../config/db.config.mjs';
 import { supabaseAdmin } from '../config/supabase.config.mjs';
 import { ApiError } from '../utils/ApiError.mjs';
+import { parseCookies } from '../utils/cookie.utils.mjs';
 import { verifyAccessToken } from '../utils/jwt.utils.mjs';
 
 /**
@@ -47,13 +48,17 @@ async function resolveTokenIdentity(token) {
 export async function requireAuth(req, _res, next) {
   try {
     const authHeader = req.get('authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return next(new ApiError(401, 'UNAUTHORIZED', 'Missing or invalid Authorization header.'));
+    let token = '';
+
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      token = authHeader.slice('Bearer '.length).trim();
+    } else {
+      const cookies = req.cookies ?? parseCookies(req.headers.cookie);
+      token = cookies.accessToken?.trim() || '';
     }
 
-    const token = authHeader.slice('Bearer '.length).trim();
     if (!token) {
-      return next(new ApiError(401, 'UNAUTHORIZED', 'Access token is required.'));
+      return next(new ApiError(401, 'UNAUTHORIZED', 'Missing or invalid Authorization token.'));
     }
 
     const identity = await resolveTokenIdentity(token);

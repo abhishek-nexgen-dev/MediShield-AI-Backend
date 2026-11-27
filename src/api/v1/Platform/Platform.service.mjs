@@ -108,26 +108,36 @@ export async function getPlatformDashboard() {
  * List hospital onboarding applications.
  */
 export async function listHospitalApplications({ limit, offset, status }) {
-  const params = [];
+  await ensureHospitalSchema();
+
+  const countParams = [];
   let where = '';
   if (status) {
-    params.push(status);
-    where = `WHERE status = $${params.length}`;
+    countParams.push(status);
+    where = `WHERE status = $${countParams.length}`;
   }
-  params.push(limit, offset);
+  const params = [...countParams, limit, offset];
 
-  const result = await query(
-    `
-    SELECT id, legal_name, display_name, city, state, country_code, status, version, submitted_at, created_at
-    FROM hospital_applications
-    ${where}
-    ORDER BY created_at DESC
-    LIMIT $${params.length - 1} OFFSET $${params.length}
-    `,
-    params
-  );
+  const [result, countResult] = await Promise.all([
+    query(
+      `
+      SELECT id, legal_name, display_name, city, state, country_code, requested_role, status, version, submitted_at, created_at
+      FROM hospital_applications
+      ${where}
+      ORDER BY created_at DESC
+      LIMIT $${params.length - 1} OFFSET $${params.length}
+      `,
+      params
+    ),
+    query(`SELECT count(*)::int AS total FROM hospital_applications ${where}`, countParams),
+  ]);
 
-  return { items: result.rows, limit, offset };
+  return {
+    items: result.rows,
+    total: countResult.rows[0]?.total ?? result.rows.length,
+    limit,
+    offset,
+  };
 }
 
 /**
@@ -423,26 +433,34 @@ export async function getHospitalApplicationById(applicationId) {
 export async function listHospitals({ limit, offset, status }) {
   await ensureHospitalSchema();
 
-  const params = [];
+  const countParams = [];
   let where = '';
   if (status) {
-    params.push(status);
-    where = `WHERE status = $${params.length}`;
+    countParams.push(status);
+    where = `WHERE status = $${countParams.length}`;
   }
-  params.push(limit, offset);
+  const params = [...countParams, limit, offset];
 
-  const result = await query(
-    `
-    SELECT id, code, legal_name, display_name, city, state, status, version, activated_at, created_at
-    FROM hospitals
-    ${where}
-    ORDER BY created_at DESC
-    LIMIT $${params.length - 1} OFFSET $${params.length}
-    `,
-    params
-  );
+  const [result, countResult] = await Promise.all([
+    query(
+      `
+      SELECT id, code, legal_name, display_name, city, state, status, version, activated_at, created_at
+      FROM hospitals
+      ${where}
+      ORDER BY created_at DESC
+      LIMIT $${params.length - 1} OFFSET $${params.length}
+      `,
+      params
+    ),
+    query(`SELECT count(*)::int AS total FROM hospitals ${where}`, countParams),
+  ]);
 
-  return { items: result.rows, limit, offset };
+  return {
+    items: result.rows,
+    total: countResult.rows[0]?.total ?? result.rows.length,
+    limit,
+    offset,
+  };
 }
 
 /**
@@ -459,7 +477,7 @@ export async function getHospitalById(hospitalId) {
       address_line1, address_line2, city, state, postal_code, country_code, timezone,
       status, access_version, version, activated_at, archived_at, created_at, updated_at
     FROM hospitals
-    WHERE id = $1
+    WHERE id = $1 OR application_id = $1
     LIMIT 1
     `,
     [hospitalId]
@@ -485,7 +503,7 @@ export async function updateHospitalStatus({
 }) {
   return withTransaction(async (client) => {
     const res = await client.query(
-      'SELECT id, status, version FROM hospitals WHERE id = $1 FOR UPDATE',
+      'SELECT id, status, version FROM hospitals WHERE id = $1 OR application_id = $1 FOR UPDATE',
       [hospitalId]
     );
 
@@ -494,6 +512,7 @@ export async function updateHospitalStatus({
     }
 
     const current = res.rows[0];
+    const targetHospitalId = current.id;
     if (current.version !== expectedVersion) {
       throw new ApiError(409, 'VERSION_CONFLICT', 'Hospital version mismatch.', {
         details: { currentVersion: current.version },
@@ -513,7 +532,7 @@ export async function updateHospitalStatus({
       WHERE id = $1
       RETURNING id, code, display_name, status, access_version, version
       `,
-      [hospitalId, status]
+      [targetHospitalId, status]
     );
 
     await client.query(
@@ -521,7 +540,7 @@ export async function updateHospitalStatus({
       INSERT INTO hospital_status_history (hospital_id, previous_status, new_status, reason, actor_id)
       VALUES ($1, $2, $3, $4, $5)
       `,
-      [hospitalId, current.status, status, reason, actorId]
+      [targetHospitalId, current.status, status, reason, actorId]
     );
 
     await client.query(
@@ -532,7 +551,7 @@ export async function updateHospitalStatus({
       VALUES ($1, $2, 'HOSPITAL_STATUS_CHANGED', 'HOSPITAL', $1, $3, 'SUCCESS', $4::jsonb)
       `,
       [
-        hospitalId,
+        targetHospitalId,
         actorId,
         requestId ?? null,
         JSON.stringify({ previousStatus: current.status, newStatus: status, reason }),

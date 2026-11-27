@@ -1,9 +1,10 @@
 import { Router } from 'express';
-import { requireAuth } from '../../../middleware/auth.middleware.mjs';
+import { requireAuth, requirePlatformRole } from '../../../middleware/auth.middleware.mjs';
 import { validate } from '../../../middleware/validate.middleware.mjs';
 import * as hospitalController from './Hospital.controller.mjs';
 import {
   applyHospitalSchema,
+  deleteApplicationSchema,
   deleteHospitalSchema,
   hospitalIdParamSchema,
   listPublicHospitalsSchema,
@@ -15,6 +16,11 @@ const router = Router();
 // Public hospital endpoints (no auth required)
 router.get('/', validate(listPublicHospitalsSchema), hospitalController.listPublic);
 router.post('/apply', validate(applyHospitalSchema), hospitalController.apply);
+router.delete(
+  '/applications/:applicationId',
+  validate(deleteApplicationSchema),
+  hospitalController.removeApplication
+);
 
 // Authenticated hospital profile management (HOSPITAL_ADMIN of hospital or PLATFORM_ADMIN)
 router.get(
@@ -32,6 +38,7 @@ router.patch(
 router.delete(
   '/:hospitalId',
   requireAuth,
+  requirePlatformRole('PLATFORM_ADMIN'),
   validate(deleteHospitalSchema),
   hospitalController.remove
 );

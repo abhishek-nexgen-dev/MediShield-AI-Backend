@@ -90,7 +90,13 @@ export const deleteHospitalSchema = {
     hospitalId: Joi.string().uuid().required(),
   }),
   body: Joi.object({
-    reason: Joi.string().trim().min(3).max(1000).required(),
-    expectedVersion: Joi.number().integer().min(1).required(),
+    reason: Joi.string().trim().min(3).max(1000).default('Archived by administrator.'),
+    expectedVersion: Joi.number().integer().min(1).optional(),
+  }),
+};
+
+export const deleteApplicationSchema = {
+  params: Joi.object({
+    applicationId: Joi.string().uuid().required(),
   }),
 };

@@ -1,6 +1,11 @@
 # Hospital Onboarding & Review API Documentation
 
-Base URL: `/api/v1`
+Base URL: `/api/v1` (mounted on both `/api/v1/hospitals` and `/api/v1/hospital`)
+
+> **Important (`application.id` vs `hospital.id`):**
+> 1. `POST /api/v1/hospitals/apply` creates a `SUBMITTED` row in `hospital_applications` and returns **`data.application.id`** (not a `hospitalId`).
+> 2. Before approval, use `application.id` with `DELETE /api/v1/hospitals/applications/:applicationId` or `/api/v1/platform/hospital-applications/:applicationId/...`.
+> 3. Only after Super Admin approves (`POST .../accept` or `.../review`), a row is created in `hospitals` and **`data.hospital.id`** is returned. Use **`hospital.id`** for `GET/PATCH/DELETE /api/v1/hospitals/:hospitalId`.
 
 ---
 
@@ -137,6 +142,31 @@ Submits a new hospital onboarding application, creates a `PENDING` applicant use
 
 ---
 
+## 1A. Delete Hospital Application by ID (Non-Super-Admin)
+
+Deletes an unprovisioned hospital onboarding application by ID (and removes the associated `PENDING` applicant user if they have no other applications).
+
+- **Method & Path:** `DELETE /api/v1/hospitals/applications/:applicationId`
+- **Auth:** Public (non-Super-Admin)
+- **Success Response (`200 OK`):**
+
+```json
+{
+  "data": {
+    "deleted": true,
+    "applicationId": "0e41ba5b-4931-46f3-90b7-e88d01bd90b7",
+    "legalName": "Apex Care Hospital Pvt Ltd"
+  },
+  "meta": {
+    "requestId": "req_..."
+  }
+}
+```
+
+- **Error Responses:** `404 APPLICATION_NOT_FOUND`, `409 APPLICATION_ALREADY_PROVISIONED`.
+
+---
+
 ## 2. Super Admin Review (Approve / Reject)
 
 Allows the sole `PLATFORM_ADMIN` to review a submitted hospital application.
@@ -259,17 +289,17 @@ Updates editable hospital profile fields with optimistic locking.
 
 ## 5. Delete (Archive) Hospital
 
-Soft-deletes (archives) a hospital, increments `access_version`, and records status history and audit events.
+Soft-deletes (archives) a hospital, increments `access_version`, and records status history and audit events. Accepts either `hospital.id` or `application.id` as `:hospitalId`.
 
 - **Method & Path:** `DELETE /api/v1/hospitals/:hospitalId`
-- **Auth:** `Authorization: Bearer <access_token>` (`HOSPITAL_ADMIN` of that hospital or `PLATFORM_ADMIN`)
+- **Auth:** `Authorization: Bearer <super_admin_access_token>` (**`PLATFORM_ADMIN` only**)
 
-### Request Body (`application/json`)
+### Request Body (`application/json`, optional)
 
 | Field | Type | Required | Rules |
 | --- | --- | --- | --- |
-| `reason` | string | Yes | 3–1000 chars |
-| `expectedVersion` | integer | Yes | Current `version` (`>= 1`) |
+| `reason` | string | No | 3–1000 chars (default `"Archived by administrator."`) |
+| `expectedVersion` | integer | No | Optional optimistic lock version (`>= 1`) |
 
 ### Success Response (`200 OK`)
 

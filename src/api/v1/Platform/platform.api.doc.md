@@ -2,8 +2,9 @@
 
 Base URL: `/api/v1/platform`
 
-> **Authorization:** Except for `POST /auth/login`, every endpoint requires `Authorization: Bearer <super_admin_access_token>` belonging to the sole active `PLATFORM_ADMIN`.  
-> **Response Envelope:** All success responses follow `{"data": ..., "meta": {"requestId": "req_..."}}`. Errors follow `{"error": {"code": "...", "message": "...", "details": ..., "retryable": false}, "meta": {"requestId": "req_..."}}`.
+> **Authorization:** Except for `POST /auth/login`, every endpoint requires `Authorization: Bearer <super_admin_access_token>` (or the `accessToken` HttpOnly cookie set on login) belonging to the sole active `PLATFORM_ADMIN`.  
+> **Response Envelope:** All success responses follow `{"data": ..., "meta": {"requestId": "req_..."}}`. Errors follow `{"error": {"code": "...", "message": "...", "details": ..., "retryable": false}, "meta": {"requestId": "req_..."}}`.  
+> **Important (`application.id` vs `hospital.id`):** New onboarding requests live in `hospital_applications` with `status: "SUBMITTED"` (use `offset=0` and `status=SUBMITTED`, not `status=PENDING`). Approving via `/accept` or `/review` creates the `hospitals` row and returns **`data.hospital.id`** — use that `hospital.id` for `/platform/hospitals/:hospitalId`.
 
 ---
 
@@ -382,7 +383,7 @@ Convenience endpoint to reject a hospital application by ID and send the rejecti
 
 ## 9. Get Hospital by ID
 
-- **Method & Path:** `GET /api/v1/platform/hospitals/:hospitalId`
+- **Method & Path:** `GET /api/v1/platform/hospitals/:hospitalId` (accepts either `hospital.id` or `application.id`)
 - **Auth:** `Authorization: Bearer <super_admin_access_token>`
 
 ### Success Response (`200 OK`)
@@ -471,6 +472,46 @@ Transitions a hospital's status, increments `access_version` and `version`, and 
 
 ### Error Responses
 - `404 HOSPITAL_NOT_FOUND`
+- `409 VERSION_CONFLICT`
+
+---
+
+## 10A. Delete (Archive) Hospital by ID
+
+Soft-deletes (archives) a hospital, increments `access_version` and `version`, and records `hospital_status_history` + `audit_events`. Request body is optional, and `:hospitalId` accepts either `hospital.id` or `application.id`.
+
+- **Method & Path:** `DELETE /api/v1/platform/hospitals/:hospitalId`
+- **Auth:** `Authorization: Bearer <super_admin_access_token>` (or `accessToken` cookie)
+
+### Request Body (`application/json`, optional)
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `reason` | string | No | 3–1000 chars (default `"Archived by Super Admin."`) |
+| `expectedVersion` | integer | No | Optional optimistic lock version (`>= 1`) |
+
+### Success Response (`200 OK`)
+
+```json
+{
+  "data": {
+    "id": "c3d4e5f6-3333-4333-8333-333333333333",
+    "code": "HOSP-4F9A1C",
+    "display_name": "Apex Care Hospital",
+    "status": "ARCHIVED",
+    "archived_at": "2026-11-28T01:50:00.000Z",
+    "access_version": "2",
+    "version": 2
+  },
+  "meta": {
+    "requestId": "req_10a"
+  }
+}
+```
+
+### Error Responses
+- `404 HOSPITAL_NOT_FOUND`
+- `409 HOSPITAL_ALREADY_ARCHIVED`
 - `409 VERSION_CONFLICT`
 
 ---

@@ -33,9 +33,17 @@ export const updateProfile = asyncHandler(async (req, res) => {
 export const remove = asyncHandler(async (req, res) => {
   const data = await hospitalService.deleteHospital({
     hospitalId: req.params.hospitalId,
-    reason: req.body.reason,
-    expectedVersion: req.body.expectedVersion,
+    reason: req.body?.reason ?? 'Archived by administrator.',
+    expectedVersion: req.body?.expectedVersion,
     auth: req.auth,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, 200, data);
+});
+
+export const removeApplication = asyncHandler(async (req, res) => {
+  const data = await hospitalService.deleteHospitalApplication({
+    applicationId: req.params.applicationId,
     requestId: req.requestId,
   });
   return sendSuccess(res, 200, data);

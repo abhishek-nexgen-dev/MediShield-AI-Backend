@@ -14,7 +14,8 @@ export function validate(schemas) {
       const schema = schemas[key];
       if (!schema) continue;
 
-      const { error, value } = schema.validate(req[key], {
+      const target = key === 'body' ? (req.body ?? {}) : req[key];
+      const { error, value } = schema.validate(target, {
         abortEarly: false,
         stripUnknown: true,
         convert: true,

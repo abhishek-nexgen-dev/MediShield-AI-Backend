@@ -1,5 +1,7 @@
 import { sendSuccess } from '../../../utils/ApiResponse.mjs';
 import { asyncHandler } from '../../../utils/asyncHandler.mjs';
+import { setAuthCookiesAndHeader } from '../../../utils/cookie.utils.mjs';
+import * as hospitalService from '../Hospital/Hospital.service.mjs';
 import * as platformService from './Platform.service.mjs';
 
 export const login = asyncHandler(async (req, res) => {
@@ -7,6 +9,10 @@ export const login = asyncHandler(async (req, res) => {
     email: req.body.email,
     password: req.body.password,
     requestId: req.requestId,
+  });
+  setAuthCookiesAndHeader(res, {
+    accessToken: result.accessToken,
+    refreshToken: result.refreshToken,
   });
   return sendSuccess(res, 200, result);
 });
@@ -42,8 +48,8 @@ export const acceptApplication = asyncHandler(async (req, res) => {
   const data = await platformService.reviewHospitalApplication({
     applicationId: req.params.applicationId,
     decision: 'APPROVED',
-    reason: req.body.reason,
-    expectedVersion: req.body.expectedVersion,
+    reason: req.body?.reason ?? 'Application approved by Super Admin.',
+    expectedVersion: req.body?.expectedVersion,
     actorId: req.auth.user.id,
     requestId: req.requestId,
   });
@@ -54,8 +60,8 @@ export const rejectApplication = asyncHandler(async (req, res) => {
   const data = await platformService.reviewHospitalApplication({
     applicationId: req.params.applicationId,
     decision: 'REJECTED',
-    reason: req.body.reason,
-    expectedVersion: req.body.expectedVersion,
+    reason: req.body?.reason,
+    expectedVersion: req.body?.expectedVersion,
     actorId: req.auth.user.id,
     requestId: req.requestId,
   });
@@ -69,6 +75,17 @@ export const listHospitals = asyncHandler(async (req, res) => {
 
 export const getHospitalById = asyncHandler(async (req, res) => {
   const data = await platformService.getHospitalById(req.params.hospitalId);
+  return sendSuccess(res, 200, data);
+});
+
+export const deleteHospitalById = asyncHandler(async (req, res) => {
+  const data = await hospitalService.deleteHospital({
+    hospitalId: req.params.hospitalId,
+    reason: req.body?.reason ?? 'Archived by Super Admin.',
+    expectedVersion: req.body?.expectedVersion,
+    auth: req.auth,
+    requestId: req.requestId,
+  });
   return sendSuccess(res, 200, data);
 });
 

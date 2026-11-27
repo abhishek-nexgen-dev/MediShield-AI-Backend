@@ -52,12 +52,20 @@ export async function applyForHospital(payload, requestId) {
 
   return withTransaction(async (client) => {
     const existingUser = await client.query(
-      'SELECT id FROM users WHERE lower(email) = lower($1) LIMIT 1',
+      'SELECT id, status FROM users WHERE lower(email) = lower($1) LIMIT 1',
       [payload.contactEmail]
     );
 
+    let closedUserId = null;
     if (existingUser.rowCount > 0) {
-      throw new ApiError(409, 'EMAIL_ALREADY_EXISTS', 'An account with this email already exists.');
+      if (existingUser.rows[0].status !== 'CLOSED') {
+        throw new ApiError(
+          409,
+          'EMAIL_ALREADY_EXISTS',
+          'An account with this email already exists.'
+        );
+      }
+      closedUserId = existingUser.rows[0].id;
     }
 
     if (normalizedBusinessRef) {
@@ -82,20 +90,38 @@ export async function applyForHospital(payload, requestId) {
 
     const passwordHash = await hashPassword(payload.password);
 
-    const userRes = await client.query(
-      `
-      INSERT INTO users (
-        email,
-        phone_e164,
-        password_hash,
-        display_name,
-        status
-      )
-      VALUES ($1, $2, $3, $4, 'PENDING')
-      RETURNING id, email, display_name, status, created_at
-      `,
-      [payload.contactEmail, payload.contactPhone ?? null, passwordHash, payload.contactName]
-    );
+    const userRes = closedUserId
+      ? await client.query(
+          `
+          UPDATE users
+          SET
+            phone_e164 = $2,
+            password_hash = $3,
+            display_name = $4,
+            status = 'PENDING',
+            email_verified_at = NULL,
+            access_version = access_version + 1,
+            updated_at = now(),
+            version = version + 1
+          WHERE id = $1
+          RETURNING id, email, display_name, status, created_at
+          `,
+          [closedUserId, payload.contactPhone ?? null, passwordHash, payload.contactName]
+        )
+      : await client.query(
+          `
+          INSERT INTO users (
+            email,
+            phone_e164,
+            password_hash,
+            display_name,
+            status
+          )
+          VALUES ($1, $2, $3, $4, 'PENDING')
+          RETURNING id, email, display_name, status, created_at
+          `,
+          [payload.contactEmail, payload.contactPhone ?? null, passwordHash, payload.contactName]
+        );
 
     const user = userRes.rows[0];
 
@@ -208,27 +234,31 @@ export async function applyForHospital(payload, requestId) {
 export async function listPublicHospitals({ limit = 25, offset = 0, status } = {}) {
   await ensureHospitalSchema();
 
-  const params = [];
+  const countParams = [];
   let where = '';
   if (status) {
-    params.push(status);
-    where = `WHERE status = $${params.length}`;
+    countParams.push(status);
+    where = `WHERE status = $${countParams.length}`;
   }
-  params.push(limit, offset);
+  const params = [...countParams, limit, offset];
 
-  const result = await query(
-    `
-    SELECT id, display_name, city, state, status
-    FROM hospitals
-    ${where}
-    ORDER BY created_at DESC
-    LIMIT $${params.length - 1} OFFSET $${params.length}
-    `,
-    params
-  );
+  const [result, countResult] = await Promise.all([
+    query(
+      `
+      SELECT id, display_name, city, state, status
+      FROM hospitals
+      ${where}
+      ORDER BY created_at DESC
+      LIMIT $${params.length - 1} OFFSET $${params.length}
+      `,
+      params
+    ),
+    query(`SELECT count(*)::int AS total FROM hospitals ${where}`, countParams),
+  ]);
 
   return {
     hospitals: result.rows,
+    total: countResult.rows[0]?.total ?? result.rows.length,
     limit,
     offset,
   };
@@ -249,7 +279,7 @@ export async function getHospitalById({ hospitalId, auth }) {
       city, state, postal_code, country_code, timezone, status, version,
       activated_at, archived_at, created_at, updated_at
     FROM hospitals
-    WHERE id = $1
+    WHERE id = $1 OR application_id = $1
     LIMIT 1
     `,
     [hospitalId]
@@ -350,15 +380,18 @@ export async function updateHospitalProfile({ hospitalId, payload, auth, request
 
 /**
  * Soft-delete (archive) a hospital with optimistic version check, status history, and audit.
+ * Restricted strictly to `PLATFORM_ADMIN` (Super Admin).
  */
 export async function deleteHospital({ hospitalId, reason, expectedVersion, auth, requestId }) {
   await ensureHospitalSchema();
 
-  return withTransaction(async (client) => {
-    await assertHospitalAdminOrPlatform(client, hospitalId, auth);
+  if (!auth.platformRoles?.includes('PLATFORM_ADMIN')) {
+    throw new ApiError(403, 'FORBIDDEN', 'Only Super Admin can delete or archive a hospital.');
+  }
 
+  return withTransaction(async (client) => {
     const existingRes = await client.query(
-      'SELECT id, status, version FROM hospitals WHERE id = $1 FOR UPDATE',
+      'SELECT id, status, version FROM hospitals WHERE id = $1 OR application_id = $1 FOR UPDATE',
       [hospitalId]
     );
 
@@ -367,11 +400,12 @@ export async function deleteHospital({ hospitalId, reason, expectedVersion, auth
     }
 
     const current = existingRes.rows[0];
+    const targetHospitalId = current.id;
     if (current.status === 'ARCHIVED') {
       throw new ApiError(409, 'HOSPITAL_ALREADY_ARCHIVED', 'Hospital is already archived.');
     }
 
-    if (current.version !== expectedVersion) {
+    if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new ApiError(409, 'VERSION_CONFLICT', 'Hospital version mismatch.', {
         details: { currentVersion: current.version },
       });
@@ -389,7 +423,42 @@ export async function deleteHospital({ hospitalId, reason, expectedVersion, auth
       WHERE id = $1
       RETURNING id, code, display_name, status, archived_at, access_version, version
       `,
-      [hospitalId]
+      [targetHospitalId]
+    );
+
+    await client.query(
+      `
+      UPDATE memberships
+      SET
+        status = 'REVOKED',
+        ended_at = now(),
+        access_version = access_version + 1,
+        updated_at = now(),
+        version = version + 1
+      WHERE hospital_id = $1 AND status <> 'REVOKED'
+      `,
+      [targetHospitalId]
+    );
+
+    // Close hospital users who have no other active memberships or platform roles
+    await client.query(
+      `
+      UPDATE users u
+      SET status = 'CLOSED', access_version = access_version + 1, updated_at = now(), version = version + 1
+      WHERE u.id IN (
+        SELECT DISTINCT m.user_id FROM memberships m WHERE m.hospital_id = $1
+      )
+        AND u.status <> 'CLOSED'
+        AND NOT EXISTS (
+          SELECT 1 FROM memberships m2
+          WHERE m2.user_id = u.id AND m2.hospital_id <> $1 AND m2.status <> 'REVOKED'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM platform_role_assignments pra
+          WHERE pra.user_id = u.id AND pra.revoked_at IS NULL
+        )
+      `,
+      [targetHospitalId]
     );
 
     await client.query(
@@ -397,7 +466,7 @@ export async function deleteHospital({ hospitalId, reason, expectedVersion, auth
       INSERT INTO hospital_status_history (hospital_id, previous_status, new_status, reason, actor_id)
       VALUES ($1, $2, 'ARCHIVED', $3, $4)
       `,
-      [hospitalId, current.status, reason, auth.user.id]
+      [targetHospitalId, current.status, reason, auth.user.id]
     );
 
     await client.query(
@@ -407,9 +476,75 @@ export async function deleteHospital({ hospitalId, reason, expectedVersion, auth
       )
       VALUES ($1, $2, 'HOSPITAL_ARCHIVED', 'HOSPITAL', $1, $3, 'SUCCESS', $4::jsonb)
       `,
-      [hospitalId, auth.user.id, requestId ?? null, JSON.stringify({ reason })]
+      [targetHospitalId, auth.user.id, requestId ?? null, JSON.stringify({ reason })]
     );
 
     return updatedRes.rows[0];
+  });
+}
+
+/**
+ * Delete an unprovisioned hospital onboarding application by ID (non-Super-Admin).
+ * Also cleans up the pending applicant user if they have no other applications.
+ */
+export async function deleteHospitalApplication({ applicationId, requestId }) {
+  await ensureHospitalSchema();
+
+  return withTransaction(async (client) => {
+    const appRes = await client.query(
+      'SELECT id, legal_name, contact_email, status, created_by FROM hospital_applications WHERE id = $1 FOR UPDATE',
+      [applicationId]
+    );
+
+    if (appRes.rowCount === 0) {
+      throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Hospital application not found.');
+    }
+
+    const appRow = appRes.rows[0];
+    if (appRow.status === 'PROVISIONED') {
+      throw new ApiError(
+        409,
+        'APPLICATION_ALREADY_PROVISIONED',
+        'Provisioned hospital applications cannot be deleted.'
+      );
+    }
+
+    await client.query('DELETE FROM onboarding_reviews WHERE application_id = $1', [applicationId]);
+    await client.query('DELETE FROM hospital_applications WHERE id = $1', [applicationId]);
+
+    // Remove the pending applicant user if no other applications belong to them
+    const otherApps = await client.query(
+      'SELECT 1 FROM hospital_applications WHERE created_by = $1 LIMIT 1',
+      [appRow.created_by]
+    );
+
+    if (otherApps.rowCount === 0) {
+      await client.query('UPDATE audit_events SET actor_user_id = NULL WHERE actor_user_id = $1', [
+        appRow.created_by,
+      ]);
+      await client.query("DELETE FROM users WHERE id = $1 AND status = 'PENDING'", [
+        appRow.created_by,
+      ]);
+    }
+
+    await client.query(
+      `
+      INSERT INTO audit_events (
+        action, resource_type, resource_id, request_id, outcome, redacted_metadata
+      )
+      VALUES ('HOSPITAL_APPLICATION_DELETED', 'HOSPITAL_APPLICATION', $1, $2, 'SUCCESS', $3::jsonb)
+      `,
+      [
+        applicationId,
+        requestId ?? null,
+        JSON.stringify({ legalName: appRow.legal_name, previousStatus: appRow.status }),
+      ]
+    );
+
+    return {
+      deleted: true,
+      applicationId,
+      legalName: appRow.legal_name,
+    };
   });
 }
