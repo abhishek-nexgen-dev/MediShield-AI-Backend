@@ -60,6 +60,8 @@ export async function ensureAuthSchema() {
         ON password_reset_tokens (user_id, expires_at DESC)
         WHERE consumed_at IS NULL AND revoked_at IS NULL;
     `);
+
+    console.log('[db] Auth schema tables verified/created: sessions, password_reset_tokens');
   })().catch((err) => {
     authSchemaPromise = null;
     throw err;

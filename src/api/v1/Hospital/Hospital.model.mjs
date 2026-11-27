@@ -197,6 +197,10 @@ export async function ensureHospitalSchema() {
         created_at timestamptz NOT NULL DEFAULT now()
       );
     `);
+
+    console.log(
+      '[db] Hospital schema tables verified/created: users, roles, hospital_applications, hospitals, onboarding_reviews, hospital_status_history, hospital_settings, memberships, audit_events'
+    );
   })().catch((err) => {
     schemaPromise = null;
     throw err;
