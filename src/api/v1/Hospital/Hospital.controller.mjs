@@ -7,6 +7,11 @@ export const apply = asyncHandler(async (req, res) => {
   return sendSuccess(res, 201, data);
 });
 
+export const listPublic = asyncHandler(async (req, res) => {
+  const data = await hospitalService.listPublicHospitals(req.query);
+  return sendSuccess(res, 200, data);
+});
+
 export const getById = asyncHandler(async (req, res) => {
   const data = await hospitalService.getHospitalById({
     hospitalId: req.params.hospitalId,

@@ -203,6 +203,38 @@ export async function applyForHospital(payload, requestId) {
 }
 
 /**
+ * List hospitals publicly with minimal non-sensitive fields only.
+ */
+export async function listPublicHospitals({ limit = 25, offset = 0, status } = {}) {
+  await ensureHospitalSchema();
+
+  const params = [];
+  let where = '';
+  if (status) {
+    params.push(status);
+    where = `WHERE status = $${params.length}`;
+  }
+  params.push(limit, offset);
+
+  const result = await query(
+    `
+    SELECT id, display_name, city, state, status
+    FROM hospitals
+    ${where}
+    ORDER BY created_at DESC
+    LIMIT $${params.length - 1} OFFSET $${params.length}
+    `,
+    params
+  );
+
+  return {
+    hospitals: result.rows,
+    limit,
+    offset,
+  };
+}
+
+/**
  * Fetch a hospital profile by ID.
  */
 export async function getHospitalById({ hospitalId, auth }) {

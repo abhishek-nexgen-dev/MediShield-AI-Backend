@@ -4,6 +4,46 @@ Base URL: `/api/v1`
 
 ---
 
+## 0. Find All Hospitals (Public)
+
+Returns a public list of hospitals with minimal summary fields (`id`, `display_name`, `city`, `state`, `status`).
+
+- **Method & Path:** `GET /api/v1/hospitals`
+- **Auth:** Public (no token required)
+
+### Query Parameters
+
+| Param | Type | Required | Default / Rules |
+| --- | --- | --- | --- |
+| `limit` | integer | No | `25` (1–100) |
+| `offset` | integer | No | `0` (`>= 0`) |
+| `status` | string | No | Optional status filter |
+
+### Success Response (`200 OK`)
+
+```json
+{
+  "data": {
+    "hospitals": [
+      {
+        "id": "0e41ba5b-4931-46f3-90b7-e88d01bd90b7",
+        "display_name": "Apex Care Hospital",
+        "city": "Pune",
+        "state": "Maharashtra",
+        "status": "ACTIVE"
+      }
+    ],
+    "limit": 25,
+    "offset": 0
+  },
+  "meta": {
+    "requestId": "req_..."
+  }
+}
+```
+
+---
+
 ## 1. Apply for Hospital Onboarding
 
 Submits a new hospital onboarding application, creates a `PENDING` applicant user with an Argon2id-hashed password and `requested_role`, and records an audit event.

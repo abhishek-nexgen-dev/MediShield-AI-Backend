@@ -105,6 +105,38 @@ describe('Hospital API — Create, Get, Update Profile, Delete', () => {
     jest.clearAllMocks();
   });
 
+  describe('GET /api/v1/hospitals (Public List)', () => {
+    it('returns 200 without auth containing only id, display_name, city, state, status', async () => {
+      mockPoolQuery.mockResolvedValueOnce({
+        rowCount: 1,
+        rows: [
+          {
+            id: HOSPITAL_ID,
+            display_name: 'Apex Care Hospital',
+            city: 'Pune',
+            state: 'Maharashtra',
+            status: 'ACTIVE',
+          },
+        ],
+      });
+
+      const res = await request(app).get('/api/v1/hospitals');
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.hospitals).toEqual([
+        {
+          id: HOSPITAL_ID,
+          display_name: 'Apex Care Hospital',
+          city: 'Pune',
+          state: 'Maharashtra',
+          status: 'ACTIVE',
+        },
+      ]);
+      expect(res.body.data.limit).toBe(25);
+      expect(res.body.data.offset).toBe(0);
+    });
+  });
+
   describe('POST /api/v1/hospitals/apply (Create)', () => {
     it('returns 422 when confirmPassword does not match password', async () => {
       const res = await request(app).post('/api/v1/hospitals/apply').send({

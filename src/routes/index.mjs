@@ -13,6 +13,7 @@ router.use('/health', statusRoutes);
 const v1Router = Router();
 v1Router.use('/health', statusRoutes);
 v1Router.use('/auth', authRoutes);
+v1Router.use('/hospital', hospitalRoutes);
 v1Router.use('/hospitals', hospitalRoutes);
 v1Router.use('/platform', platformRoutes);
 

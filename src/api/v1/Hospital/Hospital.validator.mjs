@@ -42,6 +42,14 @@ export const hospitalIdParamSchema = {
   }),
 };
 
+export const listPublicHospitalsSchema = {
+  query: Joi.object({
+    limit: Joi.number().integer().min(1).max(100).default(25),
+    offset: Joi.number().integer().min(0).default(0),
+    status: Joi.string().trim().optional(),
+  }),
+};
+
 export const updateHospitalProfileSchema = {
   params: Joi.object({
     hospitalId: Joi.string().uuid().required(),
