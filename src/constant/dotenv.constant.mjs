@@ -35,6 +35,8 @@ export const DOTENV = Object.freeze({
   DB_IDLE_TIMEOUT_MS: config.db.idleTimeoutMs,
   DB_CONNECTION_TIMEOUT_MS: config.db.connectionTimeoutMs,
   DB_STATEMENT_TIMEOUT_MS: config.db.statementTimeoutMs,
+  PGVECTOR_ENABLED: config.db.pgvectorEnabled,
+  PGVECTOR_DIM: config.db.pgvectorDim,
 
   JWT_SECRET: config.security.jwtSecret,
   JWT_REFRESH_SECRET: config.security.jwtRefreshSecret,
@@ -46,6 +48,14 @@ export const DOTENV = Object.freeze({
   SUPABASE_URL: config.supabase.url,
   SUPABASE_ANON_KEY: config.supabase.anonKey,
   SUPABASE_SERVICE_ROLE_KEY: config.supabase.serviceRoleKey,
+
+  MAIL_ENABLED: config.mail.enabled,
+  SMTP_HOST: config.mail.host,
+  SMTP_PORT: config.mail.port,
+  SMTP_SECURE: config.mail.secure,
+  SMTP_USER: config.mail.user,
+  SMTP_PASS: config.mail.pass,
+  MAIL_FROM: config.mail.from,
 
   SUPER_ADMIN_AUTO_BOOTSTRAP: config.superAdmin.autoBootstrap,
   SUPER_ADMIN_EMAIL: config.superAdmin.email,

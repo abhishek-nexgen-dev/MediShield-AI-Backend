@@ -24,5 +24,13 @@ export default [
       eqeqeq: ['error', 'always'],
     },
   },
+  {
+    files: ['**/__tests__/**/*.test.mjs'],
+    languageOptions: {
+      globals: {
+        ...globals.jest,
+      },
+    },
+  },
   eslintConfigPrettier,
 ];

@@ -38,6 +38,13 @@ function buildPoolConfig() {
 
 export const pool = new Pool(buildPoolConfig());
 
+pool.on('connect', (client) => {
+  console.log('[db] PostgreSQL client connected.');
+  client.on('error', (err) => {
+    console.error('[db] PostgreSQL client error:', err.message);
+  });
+});
+
 pool.on('error', (err) => {
   console.error('[db] Unexpected error on idle PostgreSQL client:', err.message);
 });

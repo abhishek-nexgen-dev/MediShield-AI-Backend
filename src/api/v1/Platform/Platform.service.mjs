@@ -1,8 +1,13 @@
+import { randomBytes } from 'node:crypto';
 import { query, withTransaction } from '../../../config/db.config.mjs';
 import { supabasePublic } from '../../../config/supabase.config.mjs';
+import { buildHospitalApprovedEmail } from '../../../template/email/hospitalApproved.template.mjs';
+import { buildHospitalRejectedEmail } from '../../../template/email/hospitalRejected.template.mjs';
 import { ApiError } from '../../../utils/ApiError.mjs';
 import { signAccessToken, signRefreshToken } from '../../../utils/jwt.utils.mjs';
 import { verifyPassword } from '../../../utils/password.mjs';
+import { sendMail } from '../Email/Email.service.mjs';
+import { ensureHospitalSchema } from '../Hospital/Hospital.model.mjs';
 import { PLATFORM_ADMIN_ROLE } from './Platform.constant.mjs';
 
 /**
@@ -126,7 +131,8 @@ export async function listHospitalApplications({ limit, offset, status }) {
 }
 
 /**
- * Review a hospital application with optimistic version check and audit logging.
+ * Review a hospital application with optimistic version check, provisioning on approval,
+ * user/role activation, audit logging, and email notification.
  */
 export async function reviewHospitalApplication({
   applicationId,
@@ -136,9 +142,11 @@ export async function reviewHospitalApplication({
   actorId,
   requestId,
 }) {
-  return withTransaction(async (client) => {
+  await ensureHospitalSchema();
+
+  const result = await withTransaction(async (client) => {
     const appRes = await client.query(
-      'SELECT id, status, version FROM hospital_applications WHERE id = $1 FOR UPDATE',
+      'SELECT * FROM hospital_applications WHERE id = $1 FOR UPDATE',
       [applicationId]
     );
 
@@ -153,15 +161,13 @@ export async function reviewHospitalApplication({
       });
     }
 
-    const updated = await client.query(
-      `
-      UPDATE hospital_applications
-      SET status = $2, decided_at = now(), updated_at = now(), version = version + 1
-      WHERE id = $1
-      RETURNING id, legal_name, status, version, decided_at
-      `,
-      [applicationId, decision]
-    );
+    if (['PROVISIONED', 'REJECTED', 'WITHDRAWN'].includes(current.status)) {
+      throw new ApiError(
+        409,
+        'APPLICATION_ALREADY_DECIDED',
+        `Hospital application is already in terminal status ${current.status}.`
+      );
+    }
 
     await client.query(
       `
@@ -169,6 +175,159 @@ export async function reviewHospitalApplication({
       VALUES ($1, $2, $3, $4, $5)
       `,
       [applicationId, actorId, decision, reason, current.version]
+    );
+
+    if (decision === 'APPROVED') {
+      const hospitalCode = `HOSP-${randomBytes(3).toString('hex').toUpperCase()}`;
+      const hospitalDisplayName = current.display_name || current.legal_name;
+
+      const hospitalRes = await client.query(
+        `
+        INSERT INTO hospitals (
+          application_id,
+          code,
+          legal_name,
+          display_name,
+          business_reference,
+          registration_authority,
+          contact_email,
+          contact_phone,
+          address_line1,
+          address_line2,
+          city,
+          state,
+          postal_code,
+          country_code,
+          timezone,
+          status,
+          activated_at,
+          created_by
+        )
+        VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8,
+          $9, $10, $11, $12, $13, $14, $15, 'ACTIVE', now(), $16
+        )
+        RETURNING id, code, legal_name, display_name, status, version, activated_at
+        `,
+        [
+          applicationId,
+          hospitalCode,
+          current.legal_name,
+          hospitalDisplayName,
+          current.business_reference,
+          current.registration_authority,
+          current.contact_email,
+          current.contact_phone,
+          current.address_line1,
+          current.address_line2,
+          current.city,
+          current.state,
+          current.postal_code,
+          current.country_code,
+          current.timezone,
+          actorId,
+        ]
+      );
+
+      const hospital = hospitalRes.rows[0];
+
+      await client.query(
+        `
+        INSERT INTO hospital_status_history (hospital_id, previous_status, new_status, reason, actor_id)
+        VALUES ($1, 'SETUP_PENDING', 'ACTIVE', $2, $3)
+        `,
+        [hospital.id, reason, actorId]
+      );
+
+      await client.query(
+        `
+        INSERT INTO hospital_settings (hospital_id, setting_key, value, updated_by)
+        VALUES ($1, 'onboarding', $2::jsonb, $3)
+        `,
+        [hospital.id, JSON.stringify({ provisionedFromApplicationId: applicationId }), actorId]
+      );
+
+      const assignedRole = current.requested_role || 'HOSPITAL_ADMIN';
+      const roleRes = await client.query('SELECT id FROM roles WHERE code = $1 LIMIT 1', [
+        assignedRole,
+      ]);
+      if (roleRes.rowCount === 0) {
+        throw new ApiError(400, 'INVALID_ROLE', `Role "${assignedRole}" is not configured.`);
+      }
+
+      await client.query(
+        `
+        UPDATE users
+        SET
+          status = 'ACTIVE',
+          email_verified_at = COALESCE(email_verified_at, now()),
+          access_version = access_version + 1,
+          updated_at = now(),
+          version = version + 1
+        WHERE id = $1
+        `,
+        [current.created_by]
+      );
+
+      const membershipRes = await client.query(
+        `
+        INSERT INTO memberships (hospital_id, user_id, role_id, status, joined_at, created_by)
+        VALUES ($1, $2, $3, 'ACTIVE', now(), $4)
+        RETURNING id, hospital_id, user_id, status, joined_at
+        `,
+        [hospital.id, current.created_by, roleRes.rows[0].id, actorId]
+      );
+
+      const updatedApp = await client.query(
+        `
+        UPDATE hospital_applications
+        SET status = 'PROVISIONED', decided_at = now(), updated_at = now(), version = version + 1
+        WHERE id = $1
+        RETURNING id, legal_name, status, requested_role, version, decided_at
+        `,
+        [applicationId]
+      );
+
+      await client.query(
+        `
+        INSERT INTO audit_events (
+          hospital_id, actor_user_id, action, resource_type, resource_id, request_id, outcome, redacted_metadata
+        )
+        VALUES ($1, $2, 'HOSPITAL_APPLICATION_APPROVED', 'HOSPITAL_APPLICATION', $3, $4, 'SUCCESS', $5::jsonb)
+        `,
+        [
+          hospital.id,
+          actorId,
+          applicationId,
+          requestId ?? null,
+          JSON.stringify({ hospitalCode: hospital.code, assignedRole, reason }),
+        ]
+      );
+
+      return {
+        decision,
+        application: updatedApp.rows[0],
+        hospital,
+        membership: { ...membershipRes.rows[0], role: assignedRole },
+        emailContext: {
+          to: current.contact_email,
+          contactName: current.contact_name,
+          hospitalName: hospitalDisplayName,
+          hospitalCode: hospital.code,
+          assignedRole,
+          reason,
+        },
+      };
+    }
+
+    const updatedApp = await client.query(
+      `
+      UPDATE hospital_applications
+      SET status = $2, decided_at = now(), updated_at = now(), version = version + 1
+      WHERE id = $1
+      RETURNING id, legal_name, status, requested_role, version, decided_at
+      `,
+      [applicationId, decision]
     );
 
     await client.query(
@@ -181,8 +340,54 @@ export async function reviewHospitalApplication({
       [actorId, applicationId, requestId ?? null, JSON.stringify({ decision, reason })]
     );
 
-    return updated.rows[0];
+    return {
+      decision,
+      application: updatedApp.rows[0],
+      emailContext:
+        decision === 'REJECTED'
+          ? {
+              to: current.contact_email,
+              contactName: current.contact_name,
+              hospitalName: current.display_name || current.legal_name,
+              reason,
+            }
+          : null,
+    };
   });
+
+  let emailNotification = { sent: false, reason: 'NOT_APPLICABLE' };
+
+  if (result.decision === 'APPROVED' && result.emailContext) {
+    const template = buildHospitalApprovedEmail({
+      contactName: result.emailContext.contactName,
+      hospitalName: result.emailContext.hospitalName,
+      hospitalCode: result.emailContext.hospitalCode,
+      contactEmail: result.emailContext.to,
+      assignedRole: result.emailContext.assignedRole,
+      reason: result.emailContext.reason,
+    });
+    emailNotification = await sendMail({
+      to: result.emailContext.to,
+      ...template,
+    });
+  } else if (result.decision === 'REJECTED' && result.emailContext) {
+    const template = buildHospitalRejectedEmail({
+      contactName: result.emailContext.contactName,
+      hospitalName: result.emailContext.hospitalName,
+      reason: result.emailContext.reason,
+    });
+    emailNotification = await sendMail({
+      to: result.emailContext.to,
+      ...template,
+    });
+  }
+
+  return {
+    application: result.application,
+    ...(result.hospital ? { hospital: result.hospital } : {}),
+    ...(result.membership ? { membership: result.membership } : {}),
+    emailNotification,
+  };
 }
 
 /**

@@ -1,0 +1,369 @@
+import { jest } from '@jest/globals';
+import request from 'supertest';
+
+const mockPoolQuery = jest.fn();
+const mockClientQuery = jest.fn();
+const mockClientRelease = jest.fn();
+const mockEnsureHospitalSchema = jest.fn(async () => {});
+
+jest.unstable_mockModule('../../../../config/db.config.mjs', () => ({
+  pool: {
+    query: mockPoolQuery,
+    connect: jest.fn(async () => ({
+      query: mockClientQuery,
+      release: mockClientRelease,
+    })),
+    on: jest.fn(),
+    end: jest.fn(async () => {}),
+  },
+  query: mockPoolQuery,
+  withTransaction: async (callback) => {
+    const client = { query: mockClientQuery, release: mockClientRelease };
+    await mockClientQuery('BEGIN');
+    try {
+      const res = await callback(client);
+      await mockClientQuery('COMMIT');
+      return res;
+    } catch (err) {
+      await mockClientQuery('ROLLBACK');
+      throw err;
+    }
+  },
+  checkDbHealth: jest.fn(async () => ({ status: 'up', latencyMs: 1 })),
+  closeDbPool: jest.fn(async () => {}),
+  default: { query: mockPoolQuery },
+}));
+
+jest.unstable_mockModule('../Hospital.model.mjs', () => ({
+  ensureHospitalSchema: mockEnsureHospitalSchema,
+  default: mockEnsureHospitalSchema,
+}));
+
+const { createApp } = await import('../../../../index.mjs');
+const { signAccessToken } = await import('../../../../utils/jwt.utils.mjs');
+
+const app = createApp();
+
+const HOSPITAL_ID = '11111111-1111-4111-8111-111111111111';
+const USER_ID = '22222222-2222-4222-8222-222222222222';
+const APP_ID = '33333333-3333-4333-8333-333333333333';
+
+function makeHospitalAdminToken() {
+  return signAccessToken({
+    sub: USER_ID,
+    email: 'admin@apexcare.local',
+    accessVersion: 1,
+  });
+}
+
+function mockAuthQueries({ hasHospitalAdminMembership = true } = {}) {
+  mockPoolQuery.mockImplementation(async (sql) => {
+    const text = String(sql);
+    if (text.includes('FROM users')) {
+      return {
+        rowCount: 1,
+        rows: [
+          {
+            id: USER_ID,
+            email: 'admin@apexcare.local',
+            display_name: 'Dr. Priya',
+            status: 'ACTIVE',
+            access_version: 1,
+          },
+        ],
+      };
+    }
+    if (text.includes('FROM platform_role_assignments')) {
+      return { rowCount: 0, rows: [] };
+    }
+    if (text.includes('FROM memberships')) {
+      return hasHospitalAdminMembership
+        ? { rowCount: 1, rows: [{ id: 'mem-1' }] }
+        : { rowCount: 0, rows: [] };
+    }
+    if (text.includes('FROM hospitals')) {
+      return {
+        rowCount: 1,
+        rows: [
+          {
+            id: HOSPITAL_ID,
+            code: 'HOSP-4F9A1C',
+            legal_name: 'Apex Care Hospital Pvt Ltd',
+            display_name: 'Apex Care Hospital',
+            status: 'ACTIVE',
+            version: 1,
+          },
+        ],
+      };
+    }
+    return { rowCount: 0, rows: [] };
+  });
+}
+
+describe('Hospital API — Create, Get, Update Profile, Delete', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe('POST /api/v1/hospitals/apply (Create)', () => {
+    it('returns 422 when confirmPassword does not match password', async () => {
+      const res = await request(app).post('/api/v1/hospitals/apply').send({
+        legalName: 'Apex Care Hospital',
+        contactName: 'Dr. Priya',
+        contactEmail: 'admin@apexcare.local',
+        password: 'StrongPassword!123',
+        confirmPassword: 'DifferentPassword!123',
+        city: 'Pune',
+      });
+
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('returns 409 when contactEmail already exists', async () => {
+      mockClientQuery.mockImplementation(async (sql) => {
+        const text = String(sql);
+        if (text.includes('SELECT id FROM users')) {
+          return { rowCount: 1, rows: [{ id: USER_ID }] };
+        }
+        return { rowCount: 0, rows: [] };
+      });
+
+      const res = await request(app).post('/api/v1/hospitals/apply').send({
+        legalName: 'Apex Care Hospital',
+        contactName: 'Dr. Priya',
+        contactEmail: 'admin@apexcare.local',
+        password: 'StrongPassword!123',
+        confirmPassword: 'StrongPassword!123',
+        city: 'Pune',
+      });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('EMAIL_ALREADY_EXISTS');
+    });
+
+    it('creates pending user and application with automatic HOSPITAL_ADMIN role', async () => {
+      mockClientQuery.mockImplementation(async (sql) => {
+        const text = String(sql);
+        if (text.includes('SELECT id FROM users')) {
+          return { rowCount: 0, rows: [] };
+        }
+        if (text.includes('INSERT INTO users')) {
+          return {
+            rowCount: 1,
+            rows: [
+              {
+                id: USER_ID,
+                email: 'admin@apexcare.local',
+                display_name: 'Dr. Priya',
+                status: 'PENDING',
+              },
+            ],
+          };
+        }
+        if (text.includes('INSERT INTO hospital_applications')) {
+          return {
+            rowCount: 1,
+            rows: [
+              {
+                id: APP_ID,
+                legal_name: 'Apex Care Hospital',
+                display_name: 'Apex Care Hospital',
+                contact_name: 'Dr. Priya',
+                contact_email: 'admin@apexcare.local',
+                requested_role: 'HOSPITAL_ADMIN',
+                city: 'Pune',
+                status: 'SUBMITTED',
+                version: 1,
+              },
+            ],
+          };
+        }
+        return { rowCount: 1, rows: [] };
+      });
+
+      const res = await request(app).post('/api/v1/hospitals/apply').send({
+        legalName: 'Apex Care Hospital',
+        contactName: 'Dr. Priya',
+        contactEmail: 'admin@apexcare.local',
+        password: 'StrongPassword!123',
+        confirmPassword: 'StrongPassword!123',
+        role: 'DOCTOR', // should be stripped & ignored
+        city: 'Pune',
+      });
+
+      expect(res.status).toBe(201);
+      expect(res.body.data.application.status).toBe('SUBMITTED');
+      expect(res.body.data.application.requested_role).toBe('HOSPITAL_ADMIN');
+      expect(res.body.data.applicant.status).toBe('PENDING');
+      expect(res.body.data.applicant.requestedRole).toBe('HOSPITAL_ADMIN');
+    });
+  });
+
+  describe('GET /api/v1/hospitals/:hospitalId (Read Profile)', () => {
+    it('returns 401 without Authorization header', async () => {
+      const res = await request(app).get(`/api/v1/hospitals/${HOSPITAL_ID}`);
+      expect(res.status).toBe(401);
+      expect(res.body.error.code).toBe('UNAUTHORIZED');
+    });
+
+    it('returns 403 when user is not HOSPITAL_ADMIN of the hospital', async () => {
+      mockAuthQueries({ hasHospitalAdminMembership: false });
+
+      const res = await request(app)
+        .get(`/api/v1/hospitals/${HOSPITAL_ID}`)
+        .set('Authorization', `Bearer ${makeHospitalAdminToken()}`);
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN');
+    });
+
+    it('returns 200 with hospital profile for authorized HOSPITAL_ADMIN', async () => {
+      mockAuthQueries({ hasHospitalAdminMembership: true });
+
+      const res = await request(app)
+        .get(`/api/v1/hospitals/${HOSPITAL_ID}`)
+        .set('Authorization', `Bearer ${makeHospitalAdminToken()}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.id).toBe(HOSPITAL_ID);
+      expect(res.body.data.code).toBe('HOSP-4F9A1C');
+    });
+  });
+
+  describe('PATCH /api/v1/hospitals/:hospitalId (Update Profile)', () => {
+    it('returns 422 when expectedVersion is missing', async () => {
+      mockAuthQueries();
+
+      const res = await request(app)
+        .patch(`/api/v1/hospitals/${HOSPITAL_ID}`)
+        .set('Authorization', `Bearer ${makeHospitalAdminToken()}`)
+        .send({ displayName: 'New Name' });
+
+      expect(res.status).toBe(422);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('returns 409 on version conflict', async () => {
+      mockAuthQueries();
+      mockClientQuery.mockImplementation(async (sql) => {
+        const text = String(sql);
+        if (text.includes('FROM memberships')) {
+          return { rowCount: 1, rows: [{ id: 'mem-1' }] };
+        }
+        if (text.includes('SELECT id, status, version FROM hospitals')) {
+          return { rowCount: 1, rows: [{ id: HOSPITAL_ID, status: 'ACTIVE', version: 3 }] };
+        }
+        return { rowCount: 0, rows: [] };
+      });
+
+      const res = await request(app)
+        .patch(`/api/v1/hospitals/${HOSPITAL_ID}`)
+        .set('Authorization', `Bearer ${makeHospitalAdminToken()}`)
+        .send({ displayName: 'Apex Updated', expectedVersion: 1 });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('VERSION_CONFLICT');
+    });
+
+    it('returns 200 and updated profile on valid request', async () => {
+      mockAuthQueries();
+      mockClientQuery.mockImplementation(async (sql) => {
+        const text = String(sql);
+        if (text.includes('FROM memberships')) {
+          return { rowCount: 1, rows: [{ id: 'mem-1' }] };
+        }
+        if (text.includes('SELECT id, status, version FROM hospitals')) {
+          return { rowCount: 1, rows: [{ id: HOSPITAL_ID, status: 'ACTIVE', version: 1 }] };
+        }
+        if (text.includes('UPDATE hospitals')) {
+          return {
+            rowCount: 1,
+            rows: [
+              {
+                id: HOSPITAL_ID,
+                code: 'HOSP-4F9A1C',
+                display_name: 'Apex Care Updated',
+                city: 'Mumbai',
+                status: 'ACTIVE',
+                version: 2,
+              },
+            ],
+          };
+        }
+        return { rowCount: 1, rows: [] };
+      });
+
+      const res = await request(app)
+        .patch(`/api/v1/hospitals/${HOSPITAL_ID}`)
+        .set('Authorization', `Bearer ${makeHospitalAdminToken()}`)
+        .send({ displayName: 'Apex Care Updated', city: 'Mumbai', expectedVersion: 1 });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.display_name).toBe('Apex Care Updated');
+      expect(res.body.data.version).toBe(2);
+    });
+  });
+
+  describe('DELETE /api/v1/hospitals/:hospitalId (Delete / Archive)', () => {
+    it('returns 409 if hospital is already archived', async () => {
+      mockAuthQueries();
+      mockClientQuery.mockImplementation(async (sql) => {
+        const text = String(sql);
+        if (text.includes('FROM memberships')) {
+          return { rowCount: 1, rows: [{ id: 'mem-1' }] };
+        }
+        if (text.includes('SELECT id, status, version FROM hospitals')) {
+          return { rowCount: 1, rows: [{ id: HOSPITAL_ID, status: 'ARCHIVED', version: 2 }] };
+        }
+        return { rowCount: 0, rows: [] };
+      });
+
+      const res = await request(app)
+        .delete(`/api/v1/hospitals/${HOSPITAL_ID}`)
+        .set('Authorization', `Bearer ${makeHospitalAdminToken()}`)
+        .send({ reason: 'Hospital closed permanently', expectedVersion: 2 });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('HOSPITAL_ALREADY_ARCHIVED');
+    });
+
+    it('archives hospital and returns 200', async () => {
+      mockAuthQueries();
+      mockClientQuery.mockImplementation(async (sql) => {
+        const text = String(sql);
+        if (text.includes('FROM memberships')) {
+          return { rowCount: 1, rows: [{ id: 'mem-1' }] };
+        }
+        if (text.includes('SELECT id, status, version FROM hospitals')) {
+          return { rowCount: 1, rows: [{ id: HOSPITAL_ID, status: 'ACTIVE', version: 2 }] };
+        }
+        if (text.includes('UPDATE hospitals')) {
+          return {
+            rowCount: 1,
+            rows: [
+              {
+                id: HOSPITAL_ID,
+                code: 'HOSP-4F9A1C',
+                display_name: 'Apex Care Hospital',
+                status: 'ARCHIVED',
+                access_version: '2',
+                version: 3,
+              },
+            ],
+          };
+        }
+        return { rowCount: 1, rows: [] };
+      });
+
+      const res = await request(app)
+        .delete(`/api/v1/hospitals/${HOSPITAL_ID}`)
+        .set('Authorization', `Bearer ${makeHospitalAdminToken()}`)
+        .send({ reason: 'Hospital closed permanently', expectedVersion: 2 });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.status).toBe('ARCHIVED');
+      expect(res.body.data.version).toBe(3);
+    });
+  });
+});

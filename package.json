@@ -11,7 +11,8 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "APP_ENV=test NODE_ENV=test NODE_OPTIONS=--experimental-vm-modules jest",
+    "test:watch": "APP_ENV=test NODE_ENV=test NODE_OPTIONS=--experimental-vm-modules jest --watch"
   },
   "keywords": [],
   "author": "",
@@ -31,6 +32,7 @@
     "express": "^5.3.0",
     "joi": "^18.3.2",
     "jsonwebtoken": "^9.0.3",
+    "nodemailer": "^10.6.1",
     "nodemon": "^3.1.14",
     "pg": "^8.23.1"
   },
@@ -39,6 +41,8 @@
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
     "globals": "^17.14.0",
-    "prettier": "^3.10.1"
+    "jest": "^30.5.2",
+    "prettier": "^3.10.1",
+    "supertest": "^7.3.2"
   }
 }

@@ -1,0 +1,37 @@
+import { sendSuccess } from '../../../utils/ApiResponse.mjs';
+import { asyncHandler } from '../../../utils/asyncHandler.mjs';
+import * as hospitalService from './Hospital.service.mjs';
+
+export const apply = asyncHandler(async (req, res) => {
+  const data = await hospitalService.applyForHospital(req.body, req.requestId);
+  return sendSuccess(res, 201, data);
+});
+
+export const getById = asyncHandler(async (req, res) => {
+  const data = await hospitalService.getHospitalById({
+    hospitalId: req.params.hospitalId,
+    auth: req.auth,
+  });
+  return sendSuccess(res, 200, data);
+});
+
+export const updateProfile = asyncHandler(async (req, res) => {
+  const data = await hospitalService.updateHospitalProfile({
+    hospitalId: req.params.hospitalId,
+    payload: req.body,
+    auth: req.auth,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, 200, data);
+});
+
+export const remove = asyncHandler(async (req, res) => {
+  const data = await hospitalService.deleteHospital({
+    hospitalId: req.params.hospitalId,
+    reason: req.body.reason,
+    expectedVersion: req.body.expectedVersion,
+    auth: req.auth,
+    requestId: req.requestId,
+  });
+  return sendSuccess(res, 200, data);
+});

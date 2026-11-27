@@ -61,10 +61,79 @@ function getMaintenanceConfig() {
 }
 
 /**
- * Ensure the target PostgreSQL database exists (creating it if missing)
- * and initialize `schema.sql` if core tables are not present yet.
+ * Enable the `pgvector` extension if available on the PostgreSQL server.
+ * @returns {Promise<boolean>} true if `vector` extension is active
+ */
+export async function ensurePgVectorExtension() {
+  if (!DOTENV.PGVECTOR_ENABLED) {
+    return false;
+  }
+
+  try {
+    const available = await pool.query(
+      "SELECT 1 FROM pg_available_extensions WHERE name = 'vector' LIMIT 1"
+    );
+    if (available.rowCount === 0) {
+      console.warn(
+        '[db] pgvector extension is not installed on this PostgreSQL server; vector search disabled.'
+      );
+      return false;
+    }
+
+    await pool.query('CREATE EXTENSION IF NOT EXISTS vector');
+    return true;
+  } catch (err) {
+    console.warn('[db] Could not enable pgvector extension:', formatDbError(err));
+    return false;
+  }
+}
+
+/**
+ * Ensure `rag_chunks.embedding` has a typed `vector(dim)` column and HNSW cosine index.
+ * @param {string} schemaName
+ */
+async function ensureRagVectorColumnAndIndex(schemaName) {
+  const dim = DOTENV.PGVECTOR_DIM;
+  const colCheck = await pool.query(
+    `
+    SELECT format_type(a.atttypid, a.atttypmod) AS col_type
+    FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = $1
+      AND c.relname = 'rag_chunks'
+      AND a.attname = 'embedding'
+      AND NOT a.attisdropped
+    LIMIT 1
+    `,
+    [schemaName]
+  );
+
+  if (colCheck.rowCount === 0) {
+    await pool.query(
+      `ALTER TABLE "${schemaName}".rag_chunks ADD COLUMN IF NOT EXISTS embedding vector(${dim})`
+    );
+  } else if (colCheck.rows[0].col_type === 'vector') {
+    await pool.query(
+      `ALTER TABLE "${schemaName}".rag_chunks ALTER COLUMN embedding TYPE vector(${dim})`
+    );
+  }
+
+  await pool.query(
+    `
+    CREATE INDEX IF NOT EXISTS ix_rag_chunks_embedding_hnsw
+    ON "${schemaName}".rag_chunks
+    USING hnsw (embedding vector_cosine_ops)
+    WHERE invalidated_at IS NULL
+    `
+  );
+}
+
+/**
+ * Ensure the target PostgreSQL database exists (creating it if missing),
+ * enable `pgvector` if available, and initialize `schema.sql` if core tables are missing.
  *
- * @returns {Promise<{ dbCreated: boolean, schemaInitialized: boolean }>}
+ * @returns {Promise<{ dbCreated: boolean, schemaInitialized: boolean, pgvectorActive: boolean }>}
  */
 export async function ensureDatabaseAndSchema() {
   let dbCreated = false;
@@ -77,7 +146,6 @@ export async function ensureDatabaseAndSchema() {
       throw err;
     }
 
-    // 3D000 = database does not exist -> create it via maintenance DB
     const { dbName, clientConfig } = getMaintenanceConfig();
     if (!dbName || !/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(dbName)) {
       throw new Error(`Invalid database name "${dbName}" for automatic creation.`, { cause: err });
@@ -99,6 +167,7 @@ export async function ensureDatabaseAndSchema() {
     }
   }
 
+  const pgvectorActive = await ensurePgVectorExtension();
   const schemaName = DOTENV.DB_SCHEMA || 'medishield';
   const tableCheck = await pool.query(`SELECT to_regclass($1) AS tbl`, [`${schemaName}.users`]);
 
@@ -110,5 +179,9 @@ export async function ensureDatabaseAndSchema() {
     console.log(`[db] Initialized schema "${schemaName}" from schema.sql.`);
   }
 
-  return { dbCreated, schemaInitialized };
+  if (pgvectorActive) {
+    await ensureRagVectorColumnAndIndex(schemaName);
+  }
+
+  return { dbCreated, schemaInitialized, pgvectorActive };
 }

@@ -49,6 +49,8 @@ const envSchema = Joi.object({
   DB_IDLE_TIMEOUT_MS: Joi.number().integer().min(0).default(30000),
   DB_CONNECTION_TIMEOUT_MS: Joi.number().integer().min(0).default(5000),
   DB_STATEMENT_TIMEOUT_MS: Joi.number().integer().min(0).default(10000),
+  PGVECTOR_ENABLED: envBoolean(true),
+  PGVECTOR_DIM: Joi.number().integer().min(1).max(16000).default(768),
 
   JWT_SECRET: Joi.string().trim().min(16).allow('').optional(),
   JWT_REFRESH_SECRET: Joi.string().trim().min(16).allow('').optional(),
@@ -64,6 +66,14 @@ const envSchema = Joi.object({
     .optional(),
   SUPABASE_ANON_KEY: Joi.string().trim().allow('').optional(),
   SUPABASE_SERVICE_ROLE_KEY: Joi.string().trim().allow('').optional(),
+
+  MAIL_ENABLED: envBoolean(false),
+  SMTP_HOST: Joi.string().trim().default('smtp.gmail.com'),
+  SMTP_PORT: Joi.number().integer().min(1).max(65535).default(465),
+  SMTP_SECURE: envBoolean(true),
+  SMTP_USER: Joi.string().trim().allow('').optional(),
+  SMTP_PASS: Joi.string().allow('').optional(),
+  MAIL_FROM: Joi.string().trim().default('MediShield AI <no-reply@medishield.local>'),
 
   SUPER_ADMIN_AUTO_BOOTSTRAP: envBoolean(true),
   SUPER_ADMIN_EMAIL: Joi.string()
@@ -163,6 +173,8 @@ export const config = deepFreeze({
     idleTimeoutMs: env.DB_IDLE_TIMEOUT_MS,
     connectionTimeoutMs: env.DB_CONNECTION_TIMEOUT_MS,
     statementTimeoutMs: env.DB_STATEMENT_TIMEOUT_MS,
+    pgvectorEnabled: env.PGVECTOR_ENABLED,
+    pgvectorDim: env.PGVECTOR_DIM,
   },
   security: {
     jwtSecret:
@@ -180,6 +192,15 @@ export const config = deepFreeze({
     url: env.SUPABASE_URL || undefined,
     anonKey: env.SUPABASE_ANON_KEY || undefined,
     serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY || undefined,
+  },
+  mail: {
+    enabled: env.MAIL_ENABLED,
+    host: env.SMTP_HOST,
+    port: env.SMTP_PORT,
+    secure: env.SMTP_SECURE,
+    user: env.SMTP_USER || undefined,
+    pass: env.SMTP_PASS || undefined,
+    from: env.MAIL_FROM,
   },
   superAdmin: {
     autoBootstrap: env.SUPER_ADMIN_AUTO_BOOTSTRAP,
