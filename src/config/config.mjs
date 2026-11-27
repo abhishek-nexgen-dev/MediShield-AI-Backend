@@ -50,10 +50,35 @@ const envSchema = Joi.object({
   DB_CONNECTION_TIMEOUT_MS: Joi.number().integer().min(0).default(5000),
   DB_STATEMENT_TIMEOUT_MS: Joi.number().integer().min(0).default(10000),
 
+  JWT_SECRET: Joi.string().trim().min(16).allow('').optional(),
+  JWT_REFRESH_SECRET: Joi.string().trim().min(16).allow('').optional(),
   JWT_ACCESS_TTL: Joi.string().trim().min(1).default('15m'),
   JWT_REFRESH_TTL: Joi.string().trim().min(1).default('7d'),
   JWT_SIGNING_KEY_FILE: Joi.string().trim().allow('').optional(),
   IDENTIFIER_HMAC_KEY_FILE: Joi.string().trim().allow('').optional(),
+
+  SUPABASE_URL: Joi.string()
+    .trim()
+    .uri({ scheme: ['http', 'https'] })
+    .allow('')
+    .optional(),
+  SUPABASE_ANON_KEY: Joi.string().trim().allow('').optional(),
+  SUPABASE_SERVICE_ROLE_KEY: Joi.string().trim().allow('').optional(),
+
+  SUPER_ADMIN_AUTO_BOOTSTRAP: envBoolean(true),
+  SUPER_ADMIN_EMAIL: Joi.string()
+    .trim()
+    .lowercase()
+    .email({ tlds: { allow: false } })
+    .allow('')
+    .optional(),
+  SUPER_ADMIN_PASSWORD: Joi.string().min(12).allow('').optional(),
+  SUPER_ADMIN_DISPLAY_NAME: Joi.string().trim().min(1).default('Platform Super Admin'),
+  SUPER_ADMIN_PHONE_E164: Joi.string()
+    .trim()
+    .pattern(/^\+[1-9]\d{6,14}$/)
+    .allow('')
+    .optional(),
 })
   .unknown(true)
   .custom((value, helpers) => {
@@ -140,10 +165,28 @@ export const config = deepFreeze({
     statementTimeoutMs: env.DB_STATEMENT_TIMEOUT_MS,
   },
   security: {
+    jwtSecret:
+      env.JWT_SECRET ||
+      (appEnv !== 'production' ? 'medishield-dev-access-secret-change-me' : undefined),
+    jwtRefreshSecret:
+      env.JWT_REFRESH_SECRET ||
+      (appEnv !== 'production' ? 'medishield-dev-refresh-secret-change-me' : undefined),
     jwtAccessTtl: env.JWT_ACCESS_TTL,
     jwtRefreshTtl: env.JWT_REFRESH_TTL,
     jwtSigningKeyFile: env.JWT_SIGNING_KEY_FILE || undefined,
     identifierHmacKeyFile: env.IDENTIFIER_HMAC_KEY_FILE || undefined,
+  },
+  supabase: {
+    url: env.SUPABASE_URL || undefined,
+    anonKey: env.SUPABASE_ANON_KEY || undefined,
+    serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY || undefined,
+  },
+  superAdmin: {
+    autoBootstrap: env.SUPER_ADMIN_AUTO_BOOTSTRAP,
+    email: env.SUPER_ADMIN_EMAIL || undefined,
+    password: env.SUPER_ADMIN_PASSWORD || undefined,
+    displayName: env.SUPER_ADMIN_DISPLAY_NAME,
+    phoneE164: env.SUPER_ADMIN_PHONE_E164 || undefined,
   },
 });
 

@@ -1,4 +1,4 @@
-import config from '../config/config.mjs';
+import DOTENV from '../constant/dotenv.constant.mjs';
 import { ApiError } from '../utils/ApiError.mjs';
 
 /**
@@ -20,7 +20,7 @@ export function errorHandler(err, req, res, _next) {
   const statusCode = isApiError ? err.statusCode : err.statusCode || err.status || 500;
   const code = isApiError ? err.code : statusCode >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR';
   const message =
-    statusCode >= 500 && config.app.isProduction
+    statusCode >= 500 && DOTENV.IS_PRODUCTION
       ? 'An unexpected internal error occurred.'
       : err.message || 'An unexpected error occurred.';
 

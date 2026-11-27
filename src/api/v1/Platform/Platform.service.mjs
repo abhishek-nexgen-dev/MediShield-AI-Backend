@@ -1,0 +1,411 @@
+import { query, withTransaction } from '../../../config/db.config.mjs';
+import { supabasePublic } from '../../../config/supabase.config.mjs';
+import { ApiError } from '../../../utils/ApiError.mjs';
+import { signAccessToken, signRefreshToken } from '../../../utils/jwt.utils.mjs';
+import { verifyPassword } from '../../../utils/password.mjs';
+import { PLATFORM_ADMIN_ROLE } from './Platform.constant.mjs';
+
+/**
+ * Authenticate the sole Super Admin using Argon2 password verification (or Supabase Auth)
+ * and issue JWT access + refresh tokens.
+ */
+export async function loginSuperAdmin({ email, password, requestId }) {
+  const userResult = await query(
+    `
+    SELECT u.id, u.email, u.display_name, u.password_hash, u.status, u.access_version
+    FROM users u
+    JOIN platform_role_assignments pra ON pra.user_id = u.id AND pra.revoked_at IS NULL
+    JOIN roles r ON r.id = pra.role_id AND r.code = $2
+    WHERE lower(u.email) = lower($1)
+    LIMIT 1
+    `,
+    [email, PLATFORM_ADMIN_ROLE]
+  );
+
+  if (userResult.rowCount === 0) {
+    throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+  }
+
+  const user = userResult.rows[0];
+  if (user.status !== 'ACTIVE') {
+    throw new ApiError(403, 'ACCOUNT_INACTIVE', `Super Admin account is ${user.status}.`);
+  }
+
+  let passwordValid = false;
+  if (user.password_hash) {
+    passwordValid = await verifyPassword(password, user.password_hash);
+  } else if (supabasePublic) {
+    const { error } = await supabasePublic.auth.signInWithPassword({ email, password });
+    passwordValid = !error;
+  }
+
+  if (!passwordValid) {
+    throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+  }
+
+  await query('UPDATE users SET last_login_at = now(), updated_at = now() WHERE id = $1', [
+    user.id,
+  ]);
+
+  await query(
+    `
+    INSERT INTO audit_events (
+      actor_user_id,
+      action,
+      resource_type,
+      resource_id,
+      request_id,
+      outcome,
+      redacted_metadata
+    )
+    VALUES ($1, 'PLATFORM_ADMIN_LOGIN', 'USER', $1, $2, 'SUCCESS', $3::jsonb)
+    `,
+    [user.id, requestId ?? null, JSON.stringify({ email: user.email })]
+  );
+
+  const tokenPayload = {
+    sub: user.id,
+    email: user.email,
+    role: PLATFORM_ADMIN_ROLE,
+    accessVersion: Number(user.access_version),
+  };
+
+  return {
+    accessToken: signAccessToken(tokenPayload),
+    refreshToken: signRefreshToken(tokenPayload),
+    user: {
+      id: user.id,
+      email: user.email,
+      displayName: user.display_name,
+      role: PLATFORM_ADMIN_ROLE,
+    },
+  };
+}
+
+/**
+ * Return platform-wide summary counts for the Super Admin dashboard.
+ */
+export async function getPlatformDashboard() {
+  const [hospitals, applications, users] = await Promise.all([
+    query(`SELECT status, count(*)::int AS count FROM hospitals GROUP BY status`),
+    query(`SELECT status, count(*)::int AS count FROM hospital_applications GROUP BY status`),
+    query(`SELECT status, count(*)::int AS count FROM users GROUP BY status`),
+  ]);
+
+  return {
+    hospitalsByStatus: Object.fromEntries(hospitals.rows.map((r) => [r.status, r.count])),
+    applicationsByStatus: Object.fromEntries(applications.rows.map((r) => [r.status, r.count])),
+    usersByStatus: Object.fromEntries(users.rows.map((r) => [r.status, r.count])),
+  };
+}
+
+/**
+ * List hospital onboarding applications.
+ */
+export async function listHospitalApplications({ limit, offset, status }) {
+  const params = [];
+  let where = '';
+  if (status) {
+    params.push(status);
+    where = `WHERE status = $${params.length}`;
+  }
+  params.push(limit, offset);
+
+  const result = await query(
+    `
+    SELECT id, legal_name, display_name, city, state, country_code, status, version, submitted_at, created_at
+    FROM hospital_applications
+    ${where}
+    ORDER BY created_at DESC
+    LIMIT $${params.length - 1} OFFSET $${params.length}
+    `,
+    params
+  );
+
+  return { items: result.rows, limit, offset };
+}
+
+/**
+ * Review a hospital application with optimistic version check and audit logging.
+ */
+export async function reviewHospitalApplication({
+  applicationId,
+  decision,
+  reason,
+  expectedVersion,
+  actorId,
+  requestId,
+}) {
+  return withTransaction(async (client) => {
+    const appRes = await client.query(
+      'SELECT id, status, version FROM hospital_applications WHERE id = $1 FOR UPDATE',
+      [applicationId]
+    );
+
+    if (appRes.rowCount === 0) {
+      throw new ApiError(404, 'APPLICATION_NOT_FOUND', 'Hospital application not found.');
+    }
+
+    const current = appRes.rows[0];
+    if (current.version !== expectedVersion) {
+      throw new ApiError(409, 'VERSION_CONFLICT', 'Hospital application version mismatch.', {
+        details: { currentVersion: current.version },
+      });
+    }
+
+    const updated = await client.query(
+      `
+      UPDATE hospital_applications
+      SET status = $2, decided_at = now(), updated_at = now(), version = version + 1
+      WHERE id = $1
+      RETURNING id, legal_name, status, version, decided_at
+      `,
+      [applicationId, decision]
+    );
+
+    await client.query(
+      `
+      INSERT INTO onboarding_reviews (application_id, reviewer_id, decision, reason, application_version)
+      VALUES ($1, $2, $3, $4, $5)
+      `,
+      [applicationId, actorId, decision, reason, current.version]
+    );
+
+    await client.query(
+      `
+      INSERT INTO audit_events (
+        actor_user_id, action, resource_type, resource_id, request_id, outcome, redacted_metadata
+      )
+      VALUES ($1, 'HOSPITAL_APPLICATION_REVIEWED', 'HOSPITAL_APPLICATION', $2, $3, 'SUCCESS', $4::jsonb)
+      `,
+      [actorId, applicationId, requestId ?? null, JSON.stringify({ decision, reason })]
+    );
+
+    return updated.rows[0];
+  });
+}
+
+/**
+ * List hospitals on the platform.
+ */
+export async function listHospitals({ limit, offset, status }) {
+  const params = [];
+  let where = '';
+  if (status) {
+    params.push(status);
+    where = `WHERE status = $${params.length}`;
+  }
+  params.push(limit, offset);
+
+  const result = await query(
+    `
+    SELECT id, code, legal_name, display_name, city, state, status, version, activated_at, created_at
+    FROM hospitals
+    ${where}
+    ORDER BY created_at DESC
+    LIMIT $${params.length - 1} OFFSET $${params.length}
+    `,
+    params
+  );
+
+  return { items: result.rows, limit, offset };
+}
+
+/**
+ * Transition a hospital's lifecycle status with optimistic locking, status history, and audit.
+ */
+export async function updateHospitalStatus({
+  hospitalId,
+  status,
+  reason,
+  expectedVersion,
+  actorId,
+  requestId,
+}) {
+  return withTransaction(async (client) => {
+    const res = await client.query(
+      'SELECT id, status, version FROM hospitals WHERE id = $1 FOR UPDATE',
+      [hospitalId]
+    );
+
+    if (res.rowCount === 0) {
+      throw new ApiError(404, 'HOSPITAL_NOT_FOUND', 'Hospital not found.');
+    }
+
+    const current = res.rows[0];
+    if (current.version !== expectedVersion) {
+      throw new ApiError(409, 'VERSION_CONFLICT', 'Hospital version mismatch.', {
+        details: { currentVersion: current.version },
+      });
+    }
+
+    const updated = await client.query(
+      `
+      UPDATE hospitals
+      SET
+        status = $2,
+        activated_at = CASE WHEN $2 = 'ACTIVE' AND activated_at IS NULL THEN now() ELSE activated_at END,
+        archived_at = CASE WHEN $2 = 'ARCHIVED' THEN now() ELSE archived_at END,
+        access_version = access_version + 1,
+        updated_at = now(),
+        version = version + 1
+      WHERE id = $1
+      RETURNING id, code, display_name, status, access_version, version
+      `,
+      [hospitalId, status]
+    );
+
+    await client.query(
+      `
+      INSERT INTO hospital_status_history (hospital_id, previous_status, new_status, reason, actor_id)
+      VALUES ($1, $2, $3, $4, $5)
+      `,
+      [hospitalId, current.status, status, reason, actorId]
+    );
+
+    await client.query(
+      `
+      INSERT INTO audit_events (
+        hospital_id, actor_user_id, action, resource_type, resource_id, request_id, outcome, redacted_metadata
+      )
+      VALUES ($1, $2, 'HOSPITAL_STATUS_CHANGED', 'HOSPITAL', $1, $3, 'SUCCESS', $4::jsonb)
+      `,
+      [
+        hospitalId,
+        actorId,
+        requestId ?? null,
+        JSON.stringify({ previousStatus: current.status, newStatus: status, reason }),
+      ]
+    );
+
+    return updated.rows[0];
+  });
+}
+
+/**
+ * List platform user accounts (metadata only, no clinical records).
+ */
+export async function listUsers({ limit, offset, status }) {
+  const params = [];
+  let where = '';
+  if (status) {
+    params.push(status);
+    where = `WHERE status = $${params.length}`;
+  }
+  params.push(limit, offset);
+
+  const result = await query(
+    `
+    SELECT id, email, phone_e164, display_name, status, access_version, version, last_login_at, created_at
+    FROM users
+    ${where}
+    ORDER BY created_at DESC
+    LIMIT $${params.length - 1} OFFSET $${params.length}
+    `,
+    params
+  );
+
+  return { items: result.rows, limit, offset };
+}
+
+/**
+ * Suspend, ban, or restore a user account.
+ * Protects the sole Super Admin from self-moderation or deactivation.
+ */
+export async function moderateUser({
+  userId,
+  newStatus,
+  reason,
+  expectedVersion,
+  actorId,
+  requestId,
+}) {
+  return withTransaction(async (client) => {
+    const userRes = await client.query(
+      'SELECT id, status, version FROM users WHERE id = $1 FOR UPDATE',
+      [userId]
+    );
+
+    if (userRes.rowCount === 0) {
+      throw new ApiError(404, 'USER_NOT_FOUND', 'User not found.');
+    }
+
+    const target = userRes.rows[0];
+    if (target.version !== expectedVersion) {
+      throw new ApiError(409, 'VERSION_CONFLICT', 'User version mismatch.', {
+        details: { currentVersion: target.version },
+      });
+    }
+
+    const adminCheck = await client.query(
+      `
+      SELECT 1
+      FROM platform_role_assignments pra
+      JOIN roles r ON r.id = pra.role_id
+      WHERE pra.user_id = $1 AND r.code = $2 AND pra.revoked_at IS NULL
+      LIMIT 1
+      `,
+      [userId, PLATFORM_ADMIN_ROLE]
+    );
+
+    if (adminCheck.rowCount > 0 && newStatus !== 'ACTIVE') {
+      throw new ApiError(
+        409,
+        'CANNOT_MODERATE_SOLE_SUPER_ADMIN',
+        'The sole Super Admin account cannot be suspended or banned.'
+      );
+    }
+
+    const updated = await client.query(
+      `
+      UPDATE users
+      SET status = $2, access_version = access_version + 1, updated_at = now(), version = version + 1
+      WHERE id = $1
+      RETURNING id, email, display_name, status, access_version, version
+      `,
+      [userId, newStatus]
+    );
+
+    await client.query(
+      `
+      INSERT INTO moderation_actions (target_user_id, action, previous_status, new_status, reason, actor_id)
+      VALUES ($1, $2, $3, $4, $5, $6)
+      `,
+      [userId, `USER_${newStatus}`, target.status, newStatus, reason, actorId]
+    );
+
+    await client.query(
+      `
+      INSERT INTO audit_events (
+        actor_user_id, action, resource_type, resource_id, request_id, outcome, redacted_metadata
+      )
+      VALUES ($1, 'USER_MODERATION', 'USER', $2, $3, 'SUCCESS', $4::jsonb)
+      `,
+      [
+        actorId,
+        userId,
+        requestId ?? null,
+        JSON.stringify({ previousStatus: target.status, newStatus, reason }),
+      ]
+    );
+
+    return updated.rows[0];
+  });
+}
+
+/**
+ * List platform-level audit events.
+ */
+export async function listAuditEvents({ limit, offset }) {
+  const result = await query(
+    `
+    SELECT id, hospital_id, actor_user_id, action, resource_type, resource_id, request_id, outcome, reason_code, occurred_at, redacted_metadata
+    FROM audit_events
+    ORDER BY occurred_at DESC
+    LIMIT $1 OFFSET $2
+    `,
+    [limit, offset]
+  );
+
+  return { items: result.rows, limit, offset };
+}

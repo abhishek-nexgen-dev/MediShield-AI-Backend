@@ -1,6 +1,8 @@
 import express from 'express';
-import config from './config/config.mjs';
+import { ensureSuperAdminFromEnv } from './api/v1/Platform/Platform.bootstrap.mjs';
+import { ensureDatabaseAndSchema, formatDbError } from './config/db.bootstrap.mjs';
 import { closeDbPool } from './config/db.config.mjs';
+import DOTENV from './constant/dotenv.constant.mjs';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware.mjs';
 import { requestIdMiddleware } from './middleware/requestId.middleware.mjs';
 import rootRouter from './routes/index.mjs';
@@ -14,7 +16,7 @@ export function createApp() {
   // CORS handling based on configured allowed origins
   app.use((req, res, next) => {
     const origin = req.get('origin');
-    if (origin && config.cors.allowedOrigins.includes(origin)) {
+    if (origin && DOTENV.CORS_ALLOWED_ORIGINS.includes(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -46,16 +48,41 @@ export function createApp() {
 const app = createApp();
 let server;
 
-if (!config.app.isTest) {
-  server = app.listen(config.app.port, config.app.host, () => {
+async function initializePlatform() {
+  try {
+    await ensureDatabaseAndSchema();
+    const result = await ensureSuperAdminFromEnv();
+    if (result.created) {
+      console.log(`[${DOTENV.APP_NAME}] Initial Super Admin created (${result.email}).`);
+    } else if (result.reason === 'MISSING_ENV_CREDENTIALS') {
+      console.warn(
+        `[${DOTENV.APP_NAME}] No Super Admin found and SUPER_ADMIN_EMAIL/PASSWORD not set.`
+      );
+    } else if (result.reason === 'MISSING_SUPABASE_CONFIG') {
+      console.warn(
+        `[${DOTENV.APP_NAME}] No Super Admin found and SUPABASE_URL/SERVICE_ROLE_KEY not set.`
+      );
+    }
+  } catch (err) {
+    console.error(
+      `[${DOTENV.APP_NAME}] Database/Super Admin bootstrap skipped:`,
+      formatDbError(err)
+    );
+  }
+}
+
+if (!DOTENV.IS_TEST) {
+  initializePlatform();
+
+  server = app.listen(DOTENV.PORT, DOTENV.HOST, () => {
     console.log(
-      `[${config.app.name}] Listening on http://${config.app.host}:${config.app.port} (${config.app.env})`
+      `[${DOTENV.APP_NAME}] Listening on http://${DOTENV.HOST}:${DOTENV.PORT} (${DOTENV.APP_ENV})`
     );
   });
 }
 
 async function shutdown(signal) {
-  console.log(`[${config.app.name}] Received ${signal}. Shutting down gracefully...`);
+  console.log(`[${DOTENV.APP_NAME}] Received ${signal}. Shutting down gracefully...`);
 
   const closeServer = () =>
     new Promise((resolve, reject) => {
@@ -66,10 +93,10 @@ async function shutdown(signal) {
   try {
     await closeServer();
     await closeDbPool();
-    console.log(`[${config.app.name}] Shutdown complete.`);
+    console.log(`[${DOTENV.APP_NAME}] Shutdown complete.`);
     process.exit(0);
   } catch (err) {
-    console.error(`[${config.app.name}] Error during shutdown:`, err);
+    console.error(`[${DOTENV.APP_NAME}] Error during shutdown:`, err);
     process.exit(1);
   }
 }

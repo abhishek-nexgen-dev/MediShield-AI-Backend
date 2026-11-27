@@ -1,38 +1,36 @@
 import pg from 'pg';
-import config from './config.mjs';
+import DOTENV from '../constant/dotenv.constant.mjs';
 
 const { Pool } = pg;
 
 /**
- * Build PostgreSQL Pool options from validated application configuration.
+ * Build PostgreSQL Pool options from validated DOTENV constants.
  * @returns {import('pg').PoolConfig}
  */
 function buildPoolConfig() {
-  const { db, app } = config;
-
   /** @type {import('pg').PoolConfig} */
   const poolConfig = {
-    min: db.poolMin,
-    max: db.poolMax,
-    idleTimeoutMillis: db.idleTimeoutMs,
-    connectionTimeoutMillis: db.connectionTimeoutMs,
-    statement_timeout: db.statementTimeoutMs,
-    application_name: app.name,
-    ssl: db.ssl ? { rejectUnauthorized: db.sslRejectUnauthorized } : false,
+    min: DOTENV.DB_POOL_MIN,
+    max: DOTENV.DB_POOL_MAX,
+    idleTimeoutMillis: DOTENV.DB_IDLE_TIMEOUT_MS,
+    connectionTimeoutMillis: DOTENV.DB_CONNECTION_TIMEOUT_MS,
+    statement_timeout: DOTENV.DB_STATEMENT_TIMEOUT_MS,
+    application_name: DOTENV.APP_NAME,
+    ssl: DOTENV.DB_SSL ? { rejectUnauthorized: DOTENV.DB_SSL_REJECT_UNAUTHORIZED } : false,
   };
 
-  if (db.connectionString) {
-    poolConfig.connectionString = db.connectionString;
+  if (DOTENV.DATABASE_URL) {
+    poolConfig.connectionString = DOTENV.DATABASE_URL;
   } else {
-    poolConfig.host = db.host;
-    poolConfig.port = db.port;
-    poolConfig.database = db.database;
-    poolConfig.user = db.user;
-    poolConfig.password = db.password;
+    poolConfig.host = DOTENV.DB_HOST;
+    poolConfig.port = DOTENV.DB_PORT;
+    poolConfig.database = DOTENV.DB_NAME;
+    poolConfig.user = DOTENV.DB_USER;
+    poolConfig.password = DOTENV.DB_PASSWORD;
   }
 
-  if (db.schema) {
-    poolConfig.options = `-c search_path=${db.schema},public`;
+  if (DOTENV.DB_SCHEMA) {
+    poolConfig.options = `-c search_path=${DOTENV.DB_SCHEMA},public`;
   }
 
   return poolConfig;
