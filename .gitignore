@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment variables (never commit real secrets or local overrides)
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Build & test artifacts
+dist/
+build/
+coverage/
+.nyc_output/
+.eslintcache
+
+# Runtime & temp files
+tmp/
+temp/
+*.pid
+*.seed
+*.pid.lock
+
+# Secrets & certificates
+*.pem
+*.key
+*.crt
+secrets/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
