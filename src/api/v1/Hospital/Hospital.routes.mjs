@@ -16,8 +16,11 @@ const router = Router();
 // Public hospital endpoints (no auth required)
 router.get('/', validate(listPublicHospitalsSchema), hospitalController.listPublic);
 router.post('/apply', validate(applyHospitalSchema), hospitalController.apply);
+
 router.delete(
   '/applications/:applicationId',
+  requireAuth,
+  requirePlatformRole('PLATFORM_ADMIN'),
   validate(deleteApplicationSchema),
   hospitalController.removeApplication
 );

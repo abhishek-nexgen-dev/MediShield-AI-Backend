@@ -99,4 +99,7 @@ export const deleteApplicationSchema = {
   params: Joi.object({
     applicationId: Joi.string().uuid().required(),
   }),
+  body: Joi.object({
+    expectedVersion: Joi.number().integer().min(1).optional(),
+  }),
 };

@@ -122,6 +122,7 @@ CREATE TABLE hospital_applications (
     status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'NEEDS_CHANGES', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'PROVISIONED')),
     submitted_at timestamptz,
     decided_at timestamptz,
+    deleted_at timestamptz,
     created_by uuid NOT NULL REFERENCES users(id),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),

@@ -195,6 +195,16 @@ Returns platform-wide aggregate counts grouped by status.
 
 ---
 
+## Delete a hospital application
+
+`DELETE /api/v1/platform/hospital-applications/:applicationId` requires an active `PLATFORM_ADMIN` session. On `200 OK`, the response includes `data.deleted: true`, `data.applicationId`, and `data.legalName`. Deleted applications are excluded from list filters and dashboard counts. Detail, review, and repeat deletion requests return `404 APPLICATION_NOT_FOUND`.
+
+Send `expectedVersion` as a positive integer in the JSON body to reject deletion if the application changed since it was loaded. The endpoint returns `409 APPLICATION_ALREADY_PROVISIONED` for provisioned applications and `409 VERSION_CONFLICT` for stale versions.
+
+The server marks the record `WITHDRAWN` and sets `deleted_at`. It preserves the application and review history and writes an audit event with the acting administrator. Hospital schema initialization adds the nullable `deleted_at` column to existing databases.
+
+---
+
 ## 5. Review Hospital Application (Generic)
 
 Supports all review decisions (`UNDER_REVIEW`, `NEEDS_CHANGES`, `APPROVED`, `REJECTED`) with strict optimistic version locking.

@@ -79,6 +79,7 @@ export async function ensureHospitalSchema() {
         status text NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'SUBMITTED', 'UNDER_REVIEW', 'NEEDS_CHANGES', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'PROVISIONED')),
         submitted_at timestamptz,
         decided_at timestamptz,
+        deleted_at timestamptz,
         created_by uuid NOT NULL REFERENCES users(id),
         created_at timestamptz NOT NULL DEFAULT now(),
         updated_at timestamptz NOT NULL DEFAULT now(),
@@ -86,7 +87,8 @@ export async function ensureHospitalSchema() {
       );
 
       ALTER TABLE hospital_applications
-        ADD COLUMN IF NOT EXISTS requested_role text NOT NULL DEFAULT 'HOSPITAL_ADMIN';
+        ADD COLUMN IF NOT EXISTS requested_role text NOT NULL DEFAULT 'HOSPITAL_ADMIN',
+        ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 
       CREATE UNIQUE INDEX IF NOT EXISTS uq_open_hospital_application
         ON hospital_applications (normalized_business_reference)

@@ -44,6 +44,8 @@ export const remove = asyncHandler(async (req, res) => {
 export const removeApplication = asyncHandler(async (req, res) => {
   const data = await hospitalService.deleteHospitalApplication({
     applicationId: req.params.applicationId,
+    expectedVersion: req.body.expectedVersion,
+    actorId: req.auth.user.id,
     requestId: req.requestId,
   });
   return sendSuccess(res, 200, data);

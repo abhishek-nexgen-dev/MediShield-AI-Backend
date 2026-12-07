@@ -142,12 +142,13 @@ Submits a new hospital onboarding application, creates a `PENDING` applicant use
 
 ---
 
-## 1A. Delete Hospital Application by ID (Non-Super-Admin)
+## 1A. Delete Hospital Application by ID
 
-Deletes an unprovisioned hospital onboarding application by ID (and removes the associated `PENDING` applicant user if they have no other applications).
+Removes an unprovisioned onboarding application from the queue and keeps its review and audit history. An unassigned pending applicant account with no remaining applications is closed and can be reused on a later submission.
 
-- **Method & Path:** `DELETE /api/v1/hospitals/applications/:applicationId`
-- **Auth:** Public (non-Super-Admin)
+- **Method & Path:** `DELETE /api/v1/hospitals/applications/:applicationId`. The singular `/api/v1/hospital/applications/:applicationId` alias uses the same authorization and behavior. The Super Admin UI uses the [platform endpoint](../Platform/platform.api.doc.md#delete-a-hospital-application).
+- **Auth:** `PLATFORM_ADMIN` bearer token or session cookie
+- **Optional body:** `expectedVersion` as a positive integer to prevent deletion after a concurrent update.
 - **Success Response (`200 OK`):**
 
 ```json
@@ -163,7 +164,7 @@ Deletes an unprovisioned hospital onboarding application by ID (and removes the 
 }
 ```
 
-- **Error Responses:** `404 APPLICATION_NOT_FOUND`, `409 APPLICATION_ALREADY_PROVISIONED`.
+- **Error Responses:** `401 UNAUTHORIZED`, `403 FORBIDDEN`, `404 APPLICATION_NOT_FOUND`, `409 APPLICATION_ALREADY_PROVISIONED`, `409 VERSION_CONFLICT`.
 
 ---
 

@@ -445,12 +445,33 @@ describe('Hospital API — Create, Get, Update Profile, Delete', () => {
     });
   });
 
-  describe('DELETE /api/v1/hospitals/applications/:applicationId (Delete Application)', () => {
-    it('returns 404 when application is not found', async () => {
-      mockClientQuery.mockResolvedValueOnce({ rowCount: 0, rows: [] });
-      mockClientQuery.mockResolvedValueOnce({ rowCount: 0, rows: [] });
+  describe('Delete hospital application', () => {
+    const path = `/api/v1/platform/hospital-applications/${APP_ID}`;
+    const authorizedDelete = () => {
+      mockAuthQueries({ isPlatformAdmin: true });
+      return request(app).delete(path).set('Authorization', `Bearer ${makeHospitalAdminToken()}`);
+    };
 
-      const res = await request(app).delete(`/api/v1/hospitals/applications/${APP_ID}`);
+    it.each([path, `/api/v1/hospitals/applications/${APP_ID}`, `/api/v1/hospital/applications/${APP_ID}`])(
+      'requires sign-in for %s',
+      async (route) => {
+        const res = await request(app).delete(route);
+        expect(res.status).toBe(401);
+        expect(mockClientQuery).not.toHaveBeenCalled();
+      }
+    );
+
+    it('denies deletion to a hospital administrator', async () => {
+      mockAuthQueries();
+      const res = await request(app).delete(path).set('Authorization', `Bearer ${makeHospitalAdminToken()}`);
+      expect(res.status).toBe(403);
+      expect(mockClientQuery).not.toHaveBeenCalled();
+    });
+
+    it('returns 404 when application is not found', async () => {
+      mockClientQuery.mockResolvedValue({ rowCount: 0, rows: [] });
+
+      const res = await authorizedDelete();
 
       expect(res.status).toBe(404);
       expect(res.body.error.code).toBe('APPLICATION_NOT_FOUND');
@@ -469,34 +490,47 @@ describe('Hospital API — Create, Get, Update Profile, Delete', () => {
         return { rowCount: 0, rows: [] };
       });
 
-      const res = await request(app).delete(`/api/v1/hospitals/applications/${APP_ID}`);
+      const res = await authorizedDelete();
 
       expect(res.status).toBe(409);
       expect(res.body.error.code).toBe('APPLICATION_ALREADY_PROVISIONED');
     });
 
-    it('deletes unprovisioned application and returns 200', async () => {
+    it('rejects stale deletion requests without changing the application', async () => {
+      mockClientQuery.mockImplementation(async (sql) =>
+        String(sql).includes('SELECT id, legal_name')
+          ? { rowCount: 1, rows: [{ id: APP_ID, status: 'UNDER_REVIEW', version: 2, created_by: USER_ID }] }
+          : { rowCount: 0, rows: [] }
+      );
+      const res = await authorizedDelete().send({ expectedVersion: 1 });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('VERSION_CONFLICT');
+      expect(mockClientQuery).not.toHaveBeenCalledWith(expect.stringContaining('UPDATE hospital_applications'), [APP_ID]);
+    });
+
+    it('removes an unprovisioned application from the queue and records who deleted it', async () => {
       mockClientQuery.mockImplementation(async (sql) => {
         const text = String(sql);
         if (text.includes('SELECT id, legal_name')) {
           return {
             rowCount: 1,
             rows: [
-              { id: APP_ID, legal_name: 'Apex Care', status: 'SUBMITTED', created_by: USER_ID },
+              { id: APP_ID, legal_name: 'Apex Care', status: 'SUBMITTED', version: 1, created_by: USER_ID },
             ],
           };
-        }
-        if (text.includes('SELECT 1 FROM hospital_applications')) {
-          return { rowCount: 0, rows: [] };
         }
         return { rowCount: 1, rows: [] };
       });
 
-      const res = await request(app).delete(`/api/v1/hospitals/applications/${APP_ID}`);
+      const res = await authorizedDelete().send({ expectedVersion: 1 });
 
       expect(res.status).toBe(200);
       expect(res.body.data.deleted).toBe(true);
       expect(res.body.data.applicationId).toBe(APP_ID);
+      expect(mockClientQuery).toHaveBeenCalledWith(expect.stringContaining('deleted_at = now()'), [APP_ID]);
+      expect(mockClientQuery).toHaveBeenCalledWith(expect.stringContaining('HOSPITAL_APPLICATION_DELETED'), [USER_ID, APP_ID, expect.anything(), JSON.stringify({ previousStatus: 'SUBMITTED' })]);
+      expect(mockClientQuery.mock.calls.every(([sql]) => !String(sql).includes('DELETE FROM'))).toBe(true);
     });
   });
 });

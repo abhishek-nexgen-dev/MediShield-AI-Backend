@@ -484,15 +484,20 @@ export async function deleteHospital({ hospitalId, reason, expectedVersion, auth
 }
 
 /**
- * Delete an unprovisioned hospital onboarding application by ID (non-Super-Admin).
- * Also cleans up the pending applicant user if they have no other applications.
+ * Remove an unprovisioned application from the queue while retaining its history.
  */
-export async function deleteHospitalApplication({ applicationId, requestId }) {
+export async function deleteHospitalApplication({ applicationId, expectedVersion, actorId, requestId }) {
   await ensureHospitalSchema();
 
   return withTransaction(async (client) => {
     const appRes = await client.query(
-      'SELECT id, legal_name, contact_email, status, created_by FROM hospital_applications WHERE id = $1 FOR UPDATE',
+      `
+      SELECT id, legal_name, status, version, created_by,
+        EXISTS (SELECT 1 FROM hospitals WHERE application_id = $1) AS has_hospital
+      FROM hospital_applications
+      WHERE id = $1 AND deleted_at IS NULL
+      FOR UPDATE
+      `,
       [applicationId]
     );
 
@@ -501,43 +506,56 @@ export async function deleteHospitalApplication({ applicationId, requestId }) {
     }
 
     const appRow = appRes.rows[0];
-    if (appRow.status === 'PROVISIONED') {
+    if (appRow.status === 'PROVISIONED' || appRow.has_hospital) {
       throw new ApiError(
         409,
         'APPLICATION_ALREADY_PROVISIONED',
         'Provisioned hospital applications cannot be deleted.'
       );
     }
+    if (expectedVersion !== undefined && appRow.version !== expectedVersion) {
+      throw new ApiError(409, 'VERSION_CONFLICT', 'Hospital application version mismatch.', {
+        details: { currentVersion: appRow.version },
+      });
+    }
 
-    await client.query('DELETE FROM onboarding_reviews WHERE application_id = $1', [applicationId]);
-    await client.query('DELETE FROM hospital_applications WHERE id = $1', [applicationId]);
-
-    // Remove the pending applicant user if no other applications belong to them
-    const otherApps = await client.query(
-      'SELECT 1 FROM hospital_applications WHERE created_by = $1 LIMIT 1',
-      [appRow.created_by]
+    await client.query(
+      `UPDATE hospital_applications
+        SET status = 'WITHDRAWN', deleted_at = now(), updated_at = now(), version = version + 1
+        WHERE id = $1`,
+      [applicationId]
     );
 
-    if (otherApps.rowCount === 0) {
-      await client.query('UPDATE audit_events SET actor_user_id = NULL WHERE actor_user_id = $1', [
-        appRow.created_by,
-      ]);
-      await client.query("DELETE FROM users WHERE id = $1 AND status = 'PENDING'", [
-        appRow.created_by,
-      ]);
+    const pendingApplicant = await client.query(
+      "SELECT id FROM users WHERE id = $1 AND status = 'PENDING' FOR UPDATE",
+      [appRow.created_by]
+    );
+    if (pendingApplicant.rowCount) {
+      await client.query(
+        `
+        UPDATE users SET status = 'CLOSED', access_version = access_version + 1,
+          updated_at = now(), version = version + 1
+        WHERE id = $1
+          AND NOT EXISTS (SELECT 1 FROM hospital_applications WHERE created_by = $1 AND deleted_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND status <> 'REVOKED')
+          AND NOT EXISTS (SELECT 1 FROM platform_role_assignments WHERE user_id = $1 AND revoked_at IS NULL)
+        `,
+        [appRow.created_by]
+      );
     }
 
     await client.query(
       `
       INSERT INTO audit_events (
-        action, resource_type, resource_id, request_id, outcome, redacted_metadata
+        actor_user_id, action, resource_type, resource_id, request_id, outcome, redacted_metadata
       )
-      VALUES ('HOSPITAL_APPLICATION_DELETED', 'HOSPITAL_APPLICATION', $1, $2, 'SUCCESS', $3::jsonb)
+      VALUES ($1, 'HOSPITAL_APPLICATION_DELETED', 'HOSPITAL_APPLICATION', $2, $3, 'SUCCESS', $4::jsonb)
       `,
       [
+        actorId,
         applicationId,
         requestId ?? null,
-        JSON.stringify({ legalName: appRow.legal_name, previousStatus: appRow.status }),
+        JSON.stringify({ previousStatus: appRow.status }),
       ]
     );
 

@@ -91,9 +91,11 @@ export async function loginSuperAdmin({ email, password, requestId }) {
  * Return platform-wide summary counts for the Super Admin dashboard.
  */
 export async function getPlatformDashboard() {
+  await ensureHospitalSchema();
+
   const [hospitals, applications, users] = await Promise.all([
     query(`SELECT status, count(*)::int AS count FROM hospitals GROUP BY status`),
-    query(`SELECT status, count(*)::int AS count FROM hospital_applications GROUP BY status`),
+    query(`SELECT status, count(*)::int AS count FROM hospital_applications WHERE deleted_at IS NULL GROUP BY status`),
     query(`SELECT status, count(*)::int AS count FROM users GROUP BY status`),
   ]);
 
@@ -111,10 +113,10 @@ export async function listHospitalApplications({ limit, offset, status }) {
   await ensureHospitalSchema();
 
   const countParams = [];
-  let where = '';
+  let where = 'WHERE deleted_at IS NULL';
   if (status) {
     countParams.push(status);
-    where = `WHERE status = $${countParams.length}`;
+    where += ` AND status = $${countParams.length}`;
   }
   const params = [...countParams, limit, offset];
 
@@ -156,7 +158,7 @@ export async function reviewHospitalApplication({
 
   const result = await withTransaction(async (client) => {
     const appRes = await client.query(
-      'SELECT * FROM hospital_applications WHERE id = $1 FOR UPDATE',
+      'SELECT * FROM hospital_applications WHERE id = $1 AND deleted_at IS NULL FOR UPDATE',
       [applicationId]
     );
 
@@ -428,7 +430,7 @@ export async function getHospitalApplicationById(applicationId) {
       ) AS applicant
     FROM hospital_applications AS application
     JOIN users AS applicant ON applicant.id = application.created_by
-    WHERE application.id = $1
+    WHERE application.id = $1 AND application.deleted_at IS NULL
     LIMIT 1
     `,
     [applicationId]

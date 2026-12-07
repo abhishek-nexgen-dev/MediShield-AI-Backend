@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { requireAuth, requirePlatformRole } from '../../../middleware/auth.middleware.mjs';
 import { validate } from '../../../middleware/validate.middleware.mjs';
-import { deleteHospitalSchema } from '../Hospital/Hospital.validator.mjs';
+import { removeApplication } from '../Hospital/Hospital.controller.mjs';
+import { deleteApplicationSchema, deleteHospitalSchema } from '../Hospital/Hospital.validator.mjs';
 import { PLATFORM_ADMIN_ROLE } from './Platform.constant.mjs';
 import * as platformController from './Platform.controller.mjs';
 import {
@@ -36,6 +37,11 @@ router.get(
   '/hospital-applications/:applicationId',
   validate(applicationIdParamSchema),
   platformController.getApplicationById
+);
+router.delete(
+  '/hospital-applications/:applicationId',
+  validate(deleteApplicationSchema),
+  removeApplication
 );
 router.post(
   '/hospital-applications/:applicationId/review',
