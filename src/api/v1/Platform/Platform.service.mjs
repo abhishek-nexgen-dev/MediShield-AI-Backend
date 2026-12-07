@@ -265,7 +265,7 @@ export async function reviewHospitalApplication({
         throw new ApiError(400, 'INVALID_ROLE', `Role "${assignedRole}" is not configured.`);
       }
 
-      await client.query(
+      const applicantResult = await client.query(
         `
         UPDATE users
         SET
@@ -275,6 +275,7 @@ export async function reviewHospitalApplication({
           updated_at = now(),
           version = version + 1
         WHERE id = $1
+        RETURNING status
         `,
         [current.created_by]
       );
@@ -317,6 +318,7 @@ export async function reviewHospitalApplication({
       return {
         decision,
         application: updatedApp.rows[0],
+        applicantStatus: applicantResult.rows[0]?.status,
         hospital,
         membership: { ...membershipRes.rows[0], role: assignedRole },
         emailContext: {
@@ -394,6 +396,7 @@ export async function reviewHospitalApplication({
 
   return {
     application: result.application,
+    ...(result.applicantStatus ? { applicantStatus: result.applicantStatus } : {}),
     ...(result.hospital ? { hospital: result.hospital } : {}),
     ...(result.membership ? { membership: result.membership } : {}),
     emailNotification,
@@ -409,12 +412,23 @@ export async function getHospitalApplicationById(applicationId) {
   const result = await query(
     `
     SELECT
-      id, legal_name, display_name, business_reference, registration_authority,
-      contact_name, contact_email, contact_phone, requested_role,
-      address_line1, address_line2, city, state, postal_code, country_code, timezone,
-      status, version, submitted_at, decided_at, created_by, created_at, updated_at
-    FROM hospital_applications
-    WHERE id = $1
+      application.id, application.legal_name, application.display_name,
+      application.business_reference, application.registration_authority,
+      application.contact_name, application.contact_email, application.contact_phone,
+      application.requested_role, application.address_line1, application.address_line2,
+      application.city, application.state, application.postal_code, application.country_code,
+      application.timezone, application.status, application.version, application.submitted_at,
+      application.decided_at, application.created_by, application.created_at, application.updated_at,
+      json_build_object(
+        'id', applicant.id,
+        'email', applicant.email,
+        'displayName', applicant.display_name,
+        'status', applicant.status,
+        'requestedRole', application.requested_role
+      ) AS applicant
+    FROM hospital_applications AS application
+    JOIN users AS applicant ON applicant.id = application.created_by
+    WHERE application.id = $1
     LIMIT 1
     `,
     [applicationId]

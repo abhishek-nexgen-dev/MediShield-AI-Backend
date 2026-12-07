@@ -64,7 +64,7 @@ function makeSuperAdminToken() {
   });
 }
 
-function mockSuperAdminAuth() {
+function mockSuperAdminAuth({ application, isPlatformAdmin = true } = {}) {
   mockPoolQuery.mockImplementation(async (sql) => {
     const text = String(sql);
     if (text.includes('FROM users')) {
@@ -82,7 +82,10 @@ function mockSuperAdminAuth() {
       };
     }
     if (text.includes('FROM platform_role_assignments')) {
-      return { rowCount: 1, rows: [{ code: 'PLATFORM_ADMIN' }] };
+      return isPlatformAdmin ? { rowCount: 1, rows: [{ code: 'PLATFORM_ADMIN' }] } : { rowCount: 0, rows: [] };
+    }
+    if (application && text.includes('FROM hospital_applications AS application')) {
+      return { rowCount: 1, rows: [application] };
     }
     return { rowCount: 0, rows: [] };
   });
@@ -111,6 +114,37 @@ describe('Platform Super Admin — Approve & Reject Hospital Applications', () =
 
     expect(res.status).toBe(200);
     expect(res.body.data).toHaveProperty('hospitalsByStatus');
+  });
+
+  it('returns application and applicant account details to a Super Admin', async () => {
+    const applicant = {
+      id: APPLICANT_ID,
+      email: 'fictional-applicant@example.test',
+      displayName: 'Fictional Applicant',
+      status: 'PENDING',
+      requestedRole: 'HOSPITAL_ADMIN',
+    };
+    mockSuperAdminAuth({ application: { id: APP_ID, status: 'SUBMITTED', version: 1, applicant } });
+
+    const res = await request(app)
+      .get(`/api/v1/platform/hospital-applications/${APP_ID}`)
+      .set('Authorization', `Bearer ${makeSuperAdminToken()}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ id: APP_ID, status: 'SUBMITTED', version: 1, applicant });
+    expect(mockPoolQuery).toHaveBeenCalledWith(expect.stringContaining('applicant.id = application.created_by'), [APP_ID]);
+  });
+
+  it('keeps applicant details behind the Super Admin role check', async () => {
+    mockSuperAdminAuth({ isPlatformAdmin: false });
+
+    const res = await request(app)
+      .get(`/api/v1/platform/hospital-applications/${APP_ID}`)
+      .set('Authorization', `Bearer ${makeSuperAdminToken()}`);
+
+    expect(res.status).toBe(403);
+    expect(res.body).not.toHaveProperty('data');
+    expect(mockPoolQuery).not.toHaveBeenCalledWith(expect.stringContaining('FROM hospital_applications AS application'), [APP_ID]);
   });
 
   it('approves application, provisions hospital, activates user & HOSPITAL_ADMIN role, and sends email', async () => {
@@ -169,6 +203,9 @@ describe('Platform Super Admin — Approve & Reject Hospital Applications', () =
           ],
         };
       }
+      if (text.includes('UPDATE users') && text.includes('RETURNING status')) {
+        return { rowCount: 1, rows: [{ status: 'ACTIVE' }] };
+      }
       if (text.includes('UPDATE hospital_applications')) {
         return {
           rowCount: 1,
@@ -197,6 +234,7 @@ describe('Platform Super Admin — Approve & Reject Hospital Applications', () =
 
     expect(res.status).toBe(200);
     expect(res.body.data.application.status).toBe('PROVISIONED');
+    expect(res.body.data.applicantStatus).toBe('ACTIVE');
     expect(res.body.data.hospital.code).toBe('HOSP-AABBCC');
     expect(res.body.data.membership.role).toBe('HOSPITAL_ADMIN');
     expect(res.body.data.emailNotification.sent).toBe(true);

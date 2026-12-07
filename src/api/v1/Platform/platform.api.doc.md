@@ -175,7 +175,14 @@ Returns platform-wide aggregate counts grouped by status.
     "decided_at": null,
     "created_by": "a9e8d7c6-2222-4222-8222-222222222222",
     "created_at": "2026-11-28T00:05:00.000Z",
-    "updated_at": "2026-11-28T00:05:00.000Z"
+    "updated_at": "2026-11-28T00:05:00.000Z",
+    "applicant": {
+      "id": "a9e8d7c6-2222-4222-8222-222222222222",
+      "email": "admin@apexcare.local",
+      "displayName": "Dr. Priya Sharma",
+      "status": "PENDING",
+      "requestedRole": "HOSPITAL_ADMIN"
+    }
   },
   "meta": {
     "requestId": "req_04"
@@ -226,6 +233,7 @@ Supports all review decisions (`UNDER_REVIEW`, `NEEDS_CHANGES`, `APPROVED`, `REJ
       "version": 2,
       "decided_at": "2026-11-28T00:10:00.000Z"
     },
+    "applicantStatus": "ACTIVE",
     "hospital": {
       "id": "c3d4e5f6-3333-4333-8333-333333333333",
       "code": "HOSP-4F9A1C",
