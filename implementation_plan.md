@@ -2972,6 +2972,8 @@ The web reception workflow implements local hospital patient ID and MRN lookup. 
 
 ##### M04.02 — `POST /patients`
 
+The web reception workflow implements provisional patient registration with local demographics, duplicate review, and a retry key. See the [live contract](src/api/v1/Patient/patient.api.doc.md#register-a-provisional-patient). The external identifier example below is planned.
+
 **Authorization:** Intake-scoped staff  
 **Success:** HTTP 201
 
