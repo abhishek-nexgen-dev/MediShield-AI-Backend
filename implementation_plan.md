@@ -2134,6 +2134,8 @@ Query: role?, status?, limit?, cursor?
 
 ##### M03.09 — `GET /wards`
 
+The current web inventory slice includes occupancy totals for active wards. See the [live ward and bed contract](src/api/v1/Hospital/ward-bed-inventory.api.doc.md).
+
 **Authorization:** Staff with ward access  
 **Success:** HTTP 200
 
@@ -2158,6 +2160,8 @@ Query: limit?, cursor?
 **Errors / constraints:** 403 FORBIDDEN.
 
 ##### M03.10 — `GET /wards/{wardId}/beds`
+
+The current web inventory slice exposes separate occupancy and readiness fields. See the [live ward and bed contract](src/api/v1/Hospital/ward-bed-inventory.api.doc.md).
 
 **Authorization:** Ward-scoped staff  
 **Success:** HTTP 200
@@ -2758,6 +2762,8 @@ Query: status?, cursor?, limit?
 **How it works:** Record clinician authorization; reception references decision in M04.09; never create medication orders here.
 
 ##### M03A.19 — `GET /beds/availability`
+
+Hospital administrators and receptionists use this endpoint for the selected hospital in the current web workflow. Ward-staff intake permissions remain planned. See the [live ward and bed contract](src/api/v1/Hospital/ward-bed-inventory.api.doc.md).
 
 **Who can use it:** RECEPTIONIST or explicitly intake-authorized WARD_STAFF  
 **Success:** HTTP 200

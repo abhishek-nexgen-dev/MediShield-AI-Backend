@@ -56,6 +56,125 @@ function makeHospitalAdminToken() {
   });
 }
 
+describe('Ward and bed inventory', () => {
+  const wardId = '33333333-3333-4333-8333-333333333333';
+  const ward = { id: wardId, name: 'Fictional ward', code: 'W-1' };
+
+  function inventoryToken(role) {
+    mockPoolQuery.mockImplementation(async (sql) =>
+      String(sql).includes('FROM sessions')
+        ? { rowCount: 1, rows: [{ hospitalId: HOSPITAL_ID, role }] }
+        : { rowCount: 1, rows: [{ id: USER_ID, status: 'ACTIVE', access_version: 1 }] }
+    );
+    return signAccessToken({
+      sub: USER_ID,
+      role,
+      contextType: 'STAFF',
+      hospitalId: HOSPITAL_ID,
+      membershipId: '44444444-4444-4444-8444-444444444444',
+      sid: '55555555-5555-4555-8555-555555555555',
+      accessVersion: 1,
+      sessionVersion: 1,
+    });
+  }
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('lists ward occupancy with a bounded cursor and verified hospital scope', async () => {
+    mockClientQuery.mockResolvedValue({
+      rows: [{ ...ward, beds: { total: 2, occupied: 1, available: 1 } }, { id: 'next-ward' }],
+    });
+    const res = await request(app)
+      .get('/api/v1/wards')
+      .query({ limit: 1, hospitalId: APP_ID })
+      .set('Authorization', `Bearer ${inventoryToken('HOSPITAL_ADMIN')}`);
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body.data).toEqual({
+      hospitalId: HOSPITAL_ID,
+      items: [{ ...ward, beds: { total: 2, occupied: 1, available: 1 } }],
+      nextCursor: wardId,
+    });
+    expect(mockClientQuery).toHaveBeenCalledWith(
+      "SELECT set_config('medishield.hospital_id', $1, true)",
+      [HOSPITAL_ID]
+    );
+    expect(mockClientQuery).toHaveBeenCalledWith(expect.stringContaining('ward_page'), [
+      HOSPITAL_ID,
+      null,
+      2,
+    ]);
+  });
+
+  it('defaults the hospital-wide intake endpoint to available beds', async () => {
+    mockClientQuery.mockResolvedValue({ rows: [{ ward: null, beds: [] }] });
+    const res = await request(app)
+      .get('/api/v1/beds/availability')
+      .set('Authorization', `Bearer ${inventoryToken('RECEPTIONIST')}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ hospitalId: HOSPITAL_ID, items: [], nextCursor: null });
+    expect(mockClientQuery).toHaveBeenCalledWith(expect.stringContaining('bed_page'), [
+      HOSPITAL_ID,
+      null,
+      'AVAILABLE',
+      null,
+      null,
+      21,
+    ]);
+  });
+
+  it('filters by readiness independently of effective occupancy in a specific ward', async () => {
+    const bed = { id: 'bed-id', readiness: 'OUT_OF_SERVICE', status: 'OCCUPIED' };
+    mockClientQuery.mockResolvedValue({ rows: [{ ward, beds: [bed] }] });
+    const res = await request(app)
+      .get(`/api/v1/wards/${wardId}/beds`)
+      .query({ readiness: 'OUT_OF_SERVICE' })
+      .set('Authorization', `Bearer ${inventoryToken('RECEPTIONIST')}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      hospitalId: HOSPITAL_ID,
+      ward,
+      items: [bed],
+      nextCursor: null,
+    });
+    expect(mockClientQuery).toHaveBeenCalledWith(expect.stringContaining('selected_ward'), [
+      HOSPITAL_ID,
+      wardId,
+      null,
+      'OUT_OF_SERVICE',
+      null,
+      21,
+    ]);
+  });
+
+  it('does not disclose an inactive, missing, or out-of-scope ward', async () => {
+    mockClientQuery.mockResolvedValue({ rows: [{ ward: null, beds: [] }] });
+    const res = await request(app)
+      .get(`/api/v1/wards/${wardId}/beds`)
+      .set('Authorization', `Bearer ${inventoryToken('HOSPITAL_ADMIN')}`);
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('WARD_NOT_FOUND');
+  });
+
+  it('rejects an unassigned role, stale hospital context, and invalid filters before reading beds', async () => {
+    const denied = await request(app)
+      .get('/api/v1/beds/availability')
+      .set('Authorization', `Bearer ${inventoryToken('WARD_STAFF')}`);
+    const authorized = `Bearer ${inventoryToken('RECEPTIONIST')}`;
+    const switched = await request(app)
+      .get('/api/v1/wards')
+      .set('Authorization', authorized)
+      .set('X-Hospital-Context', wardId);
+    const invalid = await request(app)
+      .get('/api/v1/beds/availability?status=INVALID')
+      .set('Authorization', authorized);
+    expect(denied.status).toBe(403);
+    expect(switched.status).toBe(409);
+    expect(invalid.status).toBe(422);
+    expect(mockClientQuery).not.toHaveBeenCalled();
+  });
+});
+
 describe('GET /api/v1/hospital-admin/dashboard', () => {
   function staffToken(role) {
     return signAccessToken({

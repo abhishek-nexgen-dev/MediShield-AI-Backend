@@ -1,5 +1,6 @@
 import { withTransaction } from '../../../config/db.config.mjs';
 import { ApiError } from '../../../utils/ApiError.mjs';
+import { inventoryCte } from './Hospital.inventory.service.mjs';
 
 export async function getDashboard(staff) {
   if (staff?.role !== 'HOSPITAL_ADMIN') {
@@ -15,14 +16,7 @@ export async function getDashboard(staff) {
     await client.query("SELECT set_config('medishield.hospital_id', $1, true)", [hospitalId]);
     const result = await client.query(
       `
-      WITH inventory AS (
-        SELECT b.readiness, a.id IS NOT NULL AS occupied
-        FROM beds b
-        JOIN wards w ON w.hospital_id = b.hospital_id AND w.id = b.ward_id
-        LEFT JOIN bed_assignments a ON a.hospital_id = b.hospital_id AND a.bed_id = b.id
-          AND a.ended_at IS NULL
-        WHERE b.hospital_id = $1 AND b.active AND w.active
-      ), recent_events AS (
+      WITH ${inventoryCte}, recent_events AS (
         (SELECT 'ADMITTED' AS type, admitted_at AS occurred_at
          FROM admissions
          WHERE hospital_id = $1 AND admitted_at IS NOT NULL
@@ -38,10 +32,10 @@ export async function getDashboard(staff) {
       SELECT
         json_build_object(
           'total', count(*),
-          'occupied', count(*) FILTER (WHERE occupied),
-          'available', count(*) FILTER (WHERE NOT occupied AND readiness = 'READY'),
-          'cleaning', count(*) FILTER (WHERE NOT occupied AND readiness = 'CLEANING'),
-          'unavailable', count(*) FILTER (WHERE NOT occupied AND readiness IN ('MAINTENANCE', 'OUT_OF_SERVICE'))
+          'occupied', count(*) FILTER (WHERE status = 'OCCUPIED'),
+          'available', count(*) FILTER (WHERE status = 'AVAILABLE'),
+          'cleaning', count(*) FILTER (WHERE status = 'CLEANING'),
+          'unavailable', count(*) FILTER (WHERE status IN ('MAINTENANCE', 'OUT_OF_SERVICE'))
         ) AS beds,
         (SELECT count(*)::int FROM admissions
          WHERE hospital_id = $1 AND status IN ('ACTIVE', 'DISCHARGE_PENDING')) AS "activeAdmissions",

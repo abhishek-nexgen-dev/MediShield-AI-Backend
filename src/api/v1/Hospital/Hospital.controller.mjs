@@ -1,6 +1,7 @@
 import { sendSuccess } from '../../../utils/ApiResponse.mjs';
 import { asyncHandler } from '../../../utils/asyncHandler.mjs';
 import * as dashboardService from './Hospital.dashboard.service.mjs';
+import * as inventoryService from './Hospital.inventory.service.mjs';
 import * as hospitalService from './Hospital.service.mjs';
 
 export const apply = asyncHandler(async (req, res) => {
@@ -24,6 +25,29 @@ export const getById = asyncHandler(async (req, res) => {
 export const getDashboard = asyncHandler(async (req, res) => {
   const data = await dashboardService.getDashboard(req.auth.staffContext);
   res.setHeader('Cache-Control', 'no-store');
+  return sendSuccess(res, 200, data);
+});
+
+export const wardInventory = asyncHandler(async (req, res) => {
+  const data = await inventoryService.listWards({
+    staff: req.auth.staffContext,
+    expectedHospitalId: req.get('x-hospital-context'),
+    limit: req.query.limit,
+    cursor: req.query.cursor,
+  });
+  return sendSuccess(res, 200, data);
+});
+
+export const bedInventory = asyncHandler(async (req, res) => {
+  const data = await inventoryService.listBeds({
+    staff: req.auth.staffContext,
+    expectedHospitalId: req.get('x-hospital-context'),
+    wardId: req.params.wardId ?? req.query.wardId,
+    status: req.query.status ?? (req.params.wardId || req.query.readiness ? 'ALL' : 'AVAILABLE'),
+    readiness: req.query.readiness,
+    limit: req.query.limit,
+    cursor: req.query.cursor,
+  });
   return sendSuccess(res, 200, data);
 });
 
