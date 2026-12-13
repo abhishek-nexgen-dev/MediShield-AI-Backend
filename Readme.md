@@ -22,10 +22,12 @@ Express and PostgreSQL API for the MediShield AI prototype. The current web appl
 
 Use the repository's pnpm version and configure a disposable PostgreSQL database using the settings in [the environment example](.env.example). Run `pnpm install --frozen-lockfile` and `pnpm dev` for local development. The readiness endpoint is `GET /health/ready`. The schema initializes from the backend copy of `schema.sql`.
 
-Run `pnpm test` and `pnpm lint`. Use fictional data and disable outbound email for integration tests. The application deletion workflow was checked through desktop and mobile browser tests, and a database upgrade check verified that the deletion column is added while preserving existing applications.
+Run `pnpm test` and `pnpm lint`. Use fictional data and disable outbound email for integration tests. The [integrated web workflow](https://github.com/abhishek-nexgen-dev/MediShield-AI/blob/main/docs/architecture/integrated-workflow.md) records the combined onboarding, staff access, patient intake, and inventory checks.
 
 ## API references
 
 - [Authentication and password reset](src/api/v1/Auth/auth.api.doc.md)
 - [Hospital registration and profile](src/api/v1/Hospital/hospital.api.doc.md)
 - [Super Admin applications and dashboard](src/api/v1/Platform/platform.api.doc.md)
+- [Reception patient search, details, and registration](src/api/v1/Patient/patient.api.doc.md)
+- [Ward occupancy and bed availability](src/api/v1/Hospital/ward-bed-inventory.api.doc.md)
