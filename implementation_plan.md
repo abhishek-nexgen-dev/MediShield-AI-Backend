@@ -2939,6 +2939,8 @@ Query: wardId, status?, cursor?, limit?
 
 ##### M04.01 — `POST /patients/lookup`
 
+The web reception workflow implements local hospital patient ID and MRN lookup. See the [live contract](src/api/v1/Patient/patient.api.doc.md#search-by-hospital-patient-id-or-mrn). The external identifier example below is planned.
+
 **Authorization:** Intake-scoped staff  
 **Success:** HTTP 200
 
@@ -3002,6 +3004,8 @@ Query: wardId, status?, cursor?, limit?
 **Errors / constraints:** 409 POSSIBLE_DUPLICATE; 422 INVALID_DEMOGRAPHICS. Identifier optional.
 
 ##### M04.03 — `GET /patients/{patientId}`
+
+The web reception workflow implements intake demographics for the selected hospital. See the [live contract](src/api/v1/Patient/patient.api.doc.md#patient-details-for-intake). The clinical and allergy fields below are planned.
 
 **Authorization:** Assigned care/intake staff  
 **Success:** HTTP 200

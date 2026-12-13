@@ -22,7 +22,7 @@ export function createApp() {
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type, Authorization, Idempotency-Key, X-Request-Id'
+        'Content-Type, Authorization, Idempotency-Key, X-Request-Id, X-Hospital-Context'
       );
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
     }
