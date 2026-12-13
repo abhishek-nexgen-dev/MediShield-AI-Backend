@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import authRoutes from '../api/v1/Auth/Auth.routes.mjs';
+import hospitalDashboardRoutes from '../api/v1/Hospital/Hospital.dashboard.routes.mjs';
 import hospitalRoutes from '../api/v1/Hospital/Hospital.routes.mjs';
 import platformRoutes from '../api/v1/Platform/Platform.routes.mjs';
 import statusRoutes from '../api/v1/Status/Status.routes.mjs';
@@ -15,6 +16,7 @@ v1Router.use('/health', statusRoutes);
 v1Router.use('/auth', authRoutes);
 v1Router.use('/hospital', hospitalRoutes);
 v1Router.use('/hospitals', hospitalRoutes);
+v1Router.use('/hospital-admin', hospitalDashboardRoutes);
 v1Router.use('/platform', platformRoutes);
 
 const v2Router = Router();

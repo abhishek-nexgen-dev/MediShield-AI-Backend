@@ -256,6 +256,24 @@ Allows the sole `PLATFORM_ADMIN` to review a submitted hospital application.
 
 ---
 
+### Staff operational dashboard
+
+`GET /api/v1/hospital-admin/dashboard` requires an active staff session with the `HOSPITAL_ADMIN` role. The API uses the selected hospital from that session. The web dashboard loads the existing hospital profile separately for location and time zone.
+
+The response envelope contains `data.hospitalId`, `data.activeAdmissions`, `data.beds`, and `data.recentActivity`.
+
+| Field | Definition |
+| --- | --- |
+| `activeAdmissions` | Number of admissions with `ACTIVE` or `DISCHARGE_PENDING` status. |
+| `beds.total` | Active beds in active wards. |
+| `beds.occupied` | Beds in that inventory with an open assignment. |
+| `beds.available` | Unoccupied beds with `READY` readiness. |
+| `beds.cleaning` | Unoccupied beds with `CLEANING` readiness. |
+| `beds.unavailable` | Unoccupied beds in maintenance or out of service. |
+| `recentActivity` | Up to eight events ordered newest first. Each event contains `type` (`ADMITTED` or `DISCHARGED`) and `occurredAt`. |
+
+An empty hospital returns zero counts and an empty activity list. The endpoint returns `401` for an invalid or missing session and `403` for a role outside the selected hospital administrator context.
+
 ## 4. Update Hospital Profile
 
 Updates editable hospital profile fields with optimistic locking.

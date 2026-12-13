@@ -2611,6 +2611,8 @@ Query: status?, cursor?, limit?
 
 ##### M03A.14 — `GET /hospital-admin/dashboard`
 
+The first release returns hospital-wide active admission and bed counts and recent admission and discharge events. See the [implemented dashboard contract](src/api/v1/Hospital/hospital.api.doc.md#staff-operational-dashboard). Ward filtering, staff totals, and open operational task counts remain planned below.
+
 **Who can use it:** HOSPITAL_ADMIN in selected hospital  
 **Success:** HTTP 200
 

@@ -56,6 +56,66 @@ function makeHospitalAdminToken() {
   });
 }
 
+describe('GET /api/v1/hospital-admin/dashboard', () => {
+  function staffToken(role) {
+    return signAccessToken({
+      sub: USER_ID,
+      role,
+      contextType: 'STAFF',
+      hospitalId: HOSPITAL_ID,
+      membershipId: '44444444-4444-4444-8444-444444444444',
+      sid: '55555555-5555-4555-8555-555555555555',
+      accessVersion: 1,
+      sessionVersion: 1,
+    });
+  }
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('sets the database tenant scope from the staff session and returns the counts', async () => {
+    const totals = {
+      beds: { total: 3, occupied: 1, available: 1, cleaning: 1, unavailable: 0 },
+      activeAdmissions: 1,
+      recentActivity: [],
+    };
+    mockPoolQuery.mockImplementation(async (sql) =>
+      String(sql).includes('FROM sessions')
+        ? { rowCount: 1, rows: [{ hospitalId: HOSPITAL_ID, role: 'HOSPITAL_ADMIN' }] }
+        : { rowCount: 1, rows: [{ id: USER_ID, status: 'ACTIVE', access_version: 1 }] }
+    );
+    mockClientQuery.mockResolvedValue({ rowCount: 1, rows: [totals] });
+    const res = await request(app)
+      .get('/api/v1/hospital-admin/dashboard?hospitalId=33333333-3333-4333-8333-333333333333')
+      .set('Authorization', `Bearer ${staffToken('HOSPITAL_ADMIN')}`);
+
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body.data).toEqual({ hospitalId: HOSPITAL_ID, ...totals });
+    expect(mockClientQuery).toHaveBeenNthCalledWith(
+      2,
+      "SELECT set_config('medishield.hospital_id', $1, true)",
+      [HOSPITAL_ID]
+    );
+    expect(mockClientQuery).toHaveBeenNthCalledWith(3, expect.stringContaining('FROM admissions'), [
+      HOSPITAL_ID,
+    ]);
+  });
+
+  it('denies a staff role without dashboard permission before querying totals', async () => {
+    mockPoolQuery.mockImplementation(async (sql) =>
+      String(sql).includes('FROM sessions')
+        ? { rowCount: 1, rows: [{ hospitalId: HOSPITAL_ID, role: 'NURSE' }] }
+        : { rowCount: 1, rows: [{ id: USER_ID, status: 'ACTIVE', access_version: 1 }] }
+    );
+    const res = await request(app)
+      .get('/api/v1/hospital-admin/dashboard')
+      .set('Authorization', `Bearer ${staffToken('NURSE')}`);
+
+    expect(res.status).toBe(403);
+    expect(mockClientQuery).not.toHaveBeenCalled();
+  });
+});
+
 function mockAuthQueries({ hasHospitalAdminMembership = true, isPlatformAdmin = false } = {}) {
   mockPoolQuery.mockImplementation(async (sql) => {
     const text = String(sql);
