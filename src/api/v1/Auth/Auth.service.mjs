@@ -26,9 +26,11 @@ function sha256Digest(value) {
  * Never unions unrelated roles or hospital tenants.
  *
  * @param {string} userId
- * @param {string | undefined} requestedHospitalId
+ * @param {string | undefined} hospitalId
  */
-async function resolveUserContext(userId, requestedHospitalId) {
+async function resolveUserContext(userId, hospitalId, staffOnly) {
+  if (staffOnly || hospitalId) return resolveStaffContext(query, userId, hospitalId);
+
   const platformRes = await query(
     `
     SELECT r.code AS role_code
@@ -41,7 +43,7 @@ async function resolveUserContext(userId, requestedHospitalId) {
     [userId]
   );
 
-  if (platformRes.rowCount > 0 && !requestedHospitalId) {
+  if (platformRes.rowCount > 0) {
     return {
       contextType: 'PLATFORM',
       role: platformRes.rows[0].role_code,
@@ -54,14 +56,11 @@ async function resolveUserContext(userId, requestedHospitalId) {
     };
   }
 
-  const staffParams = [userId];
-  let hospitalFilter = '';
-  if (requestedHospitalId) {
-    staffParams.push(requestedHospitalId);
-    hospitalFilter = `AND m.hospital_id = $2`;
-  }
+  return resolveStaffContext(query, userId);
+}
 
-  const staffRes = await query(
+async function resolveStaffContext(runQuery, userId, hospitalId, membershipId) {
+  const staffRes = await runQuery(
     `
     SELECT
       m.id AS membership_id,
@@ -77,11 +76,12 @@ async function resolveUserContext(userId, requestedHospitalId) {
     WHERE m.user_id = $1
       AND m.status = 'ACTIVE'
       AND h.status = 'ACTIVE'
-      ${hospitalFilter}
-    ORDER BY m.joined_at DESC NULLS LAST, m.created_at DESC
+      AND ($2::uuid IS NULL OR m.hospital_id = $2)
+      AND ($3::uuid IS NULL OR m.id = $3)
+    ORDER BY m.joined_at DESC NULLS LAST, m.created_at DESC, m.id
     LIMIT 1
     `,
-    staffParams
+    [userId, hospitalId ?? null, membershipId ?? null]
   );
 
   if (staffRes.rowCount > 0) {
@@ -108,7 +108,15 @@ async function resolveUserContext(userId, requestedHospitalId) {
 /**
  * Universal login for all roles (`PLATFORM_ADMIN`, `HOSPITAL_ADMIN`, `DOCTOR`, `NURSE`, etc.).
  */
-export async function login({ email, password, hospitalId, userAgent, ip, requestId }) {
+export async function login({
+  email,
+  password,
+  hospitalId,
+  contextType,
+  userAgent,
+  ip,
+  requestId,
+}) {
   await ensureAuthSchema();
 
   const userRes = await query(
@@ -151,8 +159,9 @@ export async function login({ email, password, hospitalId, userAgent, ip, reques
     throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
   }
 
-  const context = await resolveUserContext(user.id, hospitalId);
+  const context = await resolveUserContext(user.id, hospitalId, contextType === 'STAFF');
 
+  const sessionId = randomUUID();
   const tokenFamilyId = randomUUID();
   const tokenPayload = {
     sub: user.id,
@@ -161,6 +170,7 @@ export async function login({ email, password, hospitalId, userAgent, ip, reques
     contextType: context.contextType,
     ...(context.hospitalId ? { hospitalId: context.hospitalId } : {}),
     ...(context.membershipId ? { membershipId: context.membershipId } : {}),
+    ...(context.contextType === 'STAFF' ? { sid: sessionId, sessionVersion: 1 } : {}),
     accessVersion: Number(user.access_version),
   };
 
@@ -189,11 +199,12 @@ export async function login({ email, password, hospitalId, userAgent, ip, reques
         ip_hash,
         user_agent,
         last_seen_at,
-        expires_at
+        expires_at,
+        id
       )
       VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(),
-        now() + ($12 || ' days')::interval
+        now() + ($12 || ' days')::interval, $13
       )
       `,
       [
@@ -209,6 +220,7 @@ export async function login({ email, password, hospitalId, userAgent, ip, reques
         ipHash,
         userAgent ?? null,
         String(SESSION_TTL_DAYS),
+        sessionId,
       ]
     );
 
@@ -249,7 +261,7 @@ export async function login({ email, password, hospitalId, userAgent, ip, reques
 /**
  * Rotate a refresh token and issue a fresh access/refresh token pair.
  */
-export async function refreshSession({ refreshToken, requestId }) {
+export async function refreshSession({ refreshToken, hospitalId, contextType, requestId }) {
   await ensureAuthSchema();
 
   const decoded = verifyRefreshToken(refreshToken);
@@ -260,7 +272,8 @@ export async function refreshSession({ refreshToken, requestId }) {
       `
       SELECT
         s.id, s.user_id, s.hospital_id, s.membership_id, s.context_type,
-        s.token_family_id, s.user_access_version, s.expires_at, s.revoked_at,
+        s.token_family_id, s.user_access_version, s.hospital_access_version,
+        s.membership_access_version, s.expires_at, s.revoked_at, s.version,
         u.email, u.display_name, u.status, u.access_version
       FROM sessions s
       JOIN users u ON u.id = s.user_id
@@ -286,21 +299,53 @@ export async function refreshSession({ refreshToken, requestId }) {
       throw new ApiError(401, 'TOKEN_REVOKED', 'Session has been invalidated.');
     }
 
+    let context;
+    if (session.context_type === 'STAFF') {
+      const runQuery = client.query.bind(client);
+      const current = await resolveStaffContext(
+        runQuery,
+        session.user_id,
+        session.hospital_id,
+        session.membership_id
+      );
+      if (
+        current.hospitalAccessVersion !== Number(session.hospital_access_version) ||
+        current.membershipAccessVersion !== Number(session.membership_access_version)
+      ) {
+        throw new ApiError(401, 'TOKEN_REVOKED', 'The hospital session has been invalidated.');
+      }
+      context =
+        hospitalId && hospitalId !== current.hospitalId
+          ? await resolveStaffContext(runQuery, session.user_id, hospitalId)
+          : current;
+    } else if (hospitalId || contextType === 'STAFF') {
+      throw new ApiError(403, 'NO_ACTIVE_ROLE_CONTEXT', 'A staff session is required.');
+    }
+
     const tokenPayload = {
       sub: session.user_id,
       email: session.email,
-      role: decoded.role,
+      role: context?.role ?? decoded.role,
       contextType: session.context_type,
-      ...(session.hospital_id ? { hospitalId: session.hospital_id } : {}),
-      ...(session.membership_id ? { membershipId: session.membership_id } : {}),
+      ...(context
+        ? {
+            hospitalId: context.hospitalId,
+            membershipId: context.membershipId,
+            sid: session.id,
+            sessionVersion: session.version + 1,
+          }
+        : {}),
       accessVersion: Number(session.access_version),
     };
 
     const nextAccessToken = signAccessToken(tokenPayload);
-    const nextRefreshToken = signRefreshToken({
-      ...tokenPayload,
-      tokenFamilyId: session.token_family_id,
-    });
+    const nextRefreshToken = signRefreshToken(
+      {
+        ...tokenPayload,
+        tokenFamilyId: session.token_family_id,
+      },
+      { jwtid: randomUUID() }
+    );
     const nextDigest = sha256Digest(nextRefreshToken);
 
     await client.query(
@@ -308,12 +353,23 @@ export async function refreshSession({ refreshToken, requestId }) {
       UPDATE sessions
       SET
         refresh_token_digest = $2,
+        hospital_id = $3,
+        membership_id = $4,
+        hospital_access_version = $5,
+        membership_access_version = $6,
         last_seen_at = now(),
         updated_at = now(),
         version = version + 1
       WHERE id = $1
       `,
-      [session.id, nextDigest]
+      [
+        session.id,
+        nextDigest,
+        context?.hospitalId ?? session.hospital_id,
+        context?.membershipId ?? session.membership_id,
+        context?.hospitalAccessVersion ?? session.hospital_access_version,
+        context?.membershipAccessVersion ?? session.membership_access_version,
+      ]
     );
 
     await client.query(
@@ -323,7 +379,13 @@ export async function refreshSession({ refreshToken, requestId }) {
       )
       VALUES ($1, $2, $3, 'AUTH_TOKEN_REFRESHED', 'SESSION', $4, $5, 'SUCCESS')
       `,
-      [session.hospital_id, session.user_id, session.membership_id, session.id, requestId ?? null]
+      [
+        context?.hospitalId ?? session.hospital_id,
+        session.user_id,
+        context?.membershipId ?? session.membership_id,
+        session.id,
+        requestId ?? null,
+      ]
     );
 
     return {
@@ -336,18 +398,22 @@ export async function refreshSession({ refreshToken, requestId }) {
 /**
  * Revoke the active refresh session (or all sessions if no refreshToken is passed).
  */
-export async function logout({ userId, refreshToken, requestId }) {
+export async function logout({ userId, refreshToken, staffSessionId, requestId }) {
   await ensureAuthSchema();
 
-  if (refreshToken) {
-    const digest = sha256Digest(refreshToken);
+  if (staffSessionId || refreshToken) {
     await query(
       `
       UPDATE sessions
       SET revoked_at = now(), revoke_reason = 'USER_LOGOUT', updated_at = now(), version = version + 1
-      WHERE user_id = $1 AND refresh_token_digest = $2 AND revoked_at IS NULL
+      WHERE user_id = $1 AND revoked_at IS NULL
+        AND (($2::uuid IS NOT NULL AND id = $2) OR refresh_token_digest = $3)
       `,
-      [userId, digest]
+      [
+        userId,
+        staffSessionId ?? null,
+        !staffSessionId && refreshToken ? sha256Digest(refreshToken) : null,
+      ]
     );
   } else {
     await query(
@@ -393,6 +459,7 @@ export async function getCurrentUser(auth) {
     WHERE m.user_id = $1
       AND m.status = 'ACTIVE'
       AND h.status = 'ACTIVE'
+    ORDER BY m.joined_at DESC NULLS LAST, m.created_at DESC, m.id
     `,
     [auth.user.id]
   );
@@ -407,6 +474,7 @@ export async function getCurrentUser(auth) {
     },
     platformRoles: auth.platformRoles,
     hospitalMemberships: staffMemberships.rows,
+    context: auth.staffContext ?? null,
   };
 }
 

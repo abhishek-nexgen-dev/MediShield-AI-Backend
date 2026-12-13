@@ -15,6 +15,7 @@ Authenticates any active user (`PLATFORM_ADMIN`, `HOSPITAL_ADMIN`, `DOCTOR`, `NU
 | `email` | string (email) | Yes | Normalized to lowercase |
 | `password` | string | Yes | Plaintext password |
 | `hospitalId` | string (UUID) | No | Optional hospital context selector for multi-hospital staff |
+| `contextType` | `STAFF` | No | Require an active hospital staff assignment, including for accounts that also hold a platform role |
 
 ### Success Response (`200 OK`)
 
@@ -54,23 +55,26 @@ Authenticates any active user (`PLATFORM_ADMIN`, `HOSPITAL_ADMIN`, `DOCTOR`, `NU
 
 ## 2. Refresh Token (`POST /api/v1/auth/refresh`)
 
-- **Request Body:** `{ "refreshToken": "<token>" }`
+- **Request body:** Optional `refreshToken` (otherwise read from the HttpOnly cookie) and optional `contextType: "STAFF"` to require a staff session.
+- **Switch hospital:** Pass `hospitalId` to select a different active membership on the same staff session. The API verifies the current session and destination before rotating the tokens. An unauthorized target returns `403 NO_ACTIVE_ROLE_CONTEXT` and leaves the session unchanged. Access tokens for the previous hospital are rejected after a switch.
 - **Success (`200 OK`):** `{ "data": { "accessToken": "...", "refreshToken": "..." } }`
 
 ---
 
 ## 3. Logout (`POST /api/v1/auth/logout`)
 
-- **Auth:** `Authorization: Bearer <access_token>`
-- **Request Body:** `{ "refreshToken": "..." }` (optional; if omitted, revokes all active sessions for the user)
+- **Auth:** `Authorization: Bearer <access_token>` or the HttpOnly access cookie.
+- **Request body:** Optional `refreshToken`. A staff access token revokes its own session. Other contexts use the supplied refresh token or refresh cookie, and revoke all user sessions if neither is present.
 - **Success (`200 OK`):** `{ "data": { "loggedOut": true } }`
 
 ---
 
 ## 4. Current User (`GET /api/v1/auth/me`)
 
-- **Auth:** `Authorization: Bearer <access_token>`
-- **Success (`200 OK`):** Returns `user`, `platformRoles`, and `hospitalMemberships`.
+- **Auth:** `Authorization: Bearer <access_token>` or the HttpOnly access cookie.
+- **Success (`200 OK`):** Returns `user`, `platformRoles`, `hospitalMemberships`, and `context`. Staff context includes `contextType`, `role`, `hospitalId`, `hospitalCode`, `hospitalName`, and `membershipId`. The active staff context has an empty `platformRoles` array. Other contexts return `context: null`.
+- **Membership fields:** `membership_id`, `hospital_id`, `hospital_code`, `hospital_name`, and `role` for active memberships at active hospitals.
+- **Web clients:** Include credentials for the HttpOnly cookies. Configure the exact web origin in `CORS_ALLOWED_ORIGINS`. Authentication responses use `Cache-Control: no-store`.
 
 ---
 

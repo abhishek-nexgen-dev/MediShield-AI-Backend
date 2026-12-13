@@ -13,6 +13,12 @@ import { ensureHospitalSchema } from './Hospital.model.mjs';
  * @param {{ user: { id: string }, platformRoles: string[] }} auth
  */
 async function assertHospitalAdminOrPlatform(dbClient, hospitalId, auth) {
+  if (auth.staffContext && (
+    auth.staffContext.hospitalId !== hospitalId || auth.staffContext.role !== 'HOSPITAL_ADMIN'
+  )) {
+    throw new ApiError(403, 'FORBIDDEN', 'You do not have permission to manage this hospital.');
+  }
+
   if (auth.platformRoles?.includes('PLATFORM_ADMIN')) {
     return;
   }

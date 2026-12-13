@@ -54,6 +54,37 @@ const app = createApp();
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 const HOSPITAL_ID = '11111111-1111-4111-8111-111111111111';
 const MEMBERSHIP_ID = '44444444-4444-4444-8444-444444444444';
+const OTHER_HOSPITAL_ID = '55555555-5555-4555-8555-555555555555';
+const OTHER_MEMBERSHIP_ID = '66666666-6666-4666-8666-666666666666';
+const SESSION_ID = '77777777-7777-4777-8777-777777777777';
+
+const staffContext = {
+  sub: USER_ID,
+  email: 'doctor@apexcare.local',
+  role: 'DOCTOR',
+  contextType: 'STAFF',
+  hospitalId: HOSPITAL_ID,
+  membershipId: MEMBERSHIP_ID,
+  accessVersion: 1,
+  sid: SESSION_ID,
+  sessionVersion: 1,
+};
+
+const staffMembership = {
+  membership_id: MEMBERSHIP_ID,
+  membership_access_version: 1,
+  hospital_id: HOSPITAL_ID,
+  hospital_code: 'APEX',
+  hospital_name: 'Apex',
+  hospital_access_version: 1,
+  role_code: 'DOCTOR',
+};
+const nextMembership = {
+  ...staffMembership,
+  membership_id: OTHER_MEMBERSHIP_ID,
+  hospital_id: OTHER_HOSPITAL_ID,
+  role_code: 'NURSE',
+};
 
 describe('Auth API — Universal Login & Forgot/Reset Password (All Roles)', () => {
   let validHash;
@@ -204,49 +235,113 @@ describe('Auth API — Universal Login & Forgot/Reset Password (All Roles)', () 
   });
 
   describe('POST /api/v1/auth/refresh & /logout & GET /me', () => {
-    it('rotates refresh token on POST /api/v1/auth/refresh', async () => {
-      const refreshToken = signRefreshToken({
-        sub: USER_ID,
-        email: 'doctor@apexcare.local',
-        role: 'DOCTOR',
-        contextType: 'STAFF',
-        hospitalId: HOSPITAL_ID,
-        membershipId: MEMBERSHIP_ID,
-        accessVersion: 1,
-      });
+    it.each([
+      { hospitalId: undefined, allowed: true, expected: HOSPITAL_ID },
+      { hospitalId: OTHER_HOSPITAL_ID, allowed: true, expected: OTHER_HOSPITAL_ID },
+      { hospitalId: OTHER_HOSPITAL_ID, allowed: false, expected: null },
+    ])(
+      'rotates only to an authorized hospital ($hospitalId, $allowed)',
+      async ({ hospitalId, allowed, expected }) => {
+        const refreshToken = signRefreshToken(staffContext);
 
-      mockClientQuery.mockImplementation(async (sql) => {
-        const text = String(sql);
-        if (text.includes('FROM sessions')) {
-          return {
-            rowCount: 1,
-            rows: [
-              {
-                id: 'sess-1',
-                user_id: USER_ID,
-                hospital_id: HOSPITAL_ID,
-                membership_id: MEMBERSHIP_ID,
-                context_type: 'STAFF',
-                token_family_id: 'fam-1',
-                user_access_version: 1,
-                expires_at: new Date(Date.now() + 3600_000).toISOString(),
-                revoked_at: null,
-                email: 'doctor@apexcare.local',
-                display_name: 'Dr. Arjun',
-                status: 'ACTIVE',
-                access_version: 1,
-              },
-            ],
-          };
+        mockClientQuery.mockImplementation(async (sql, params) => {
+          const text = String(sql);
+          if (text.includes('FROM sessions')) {
+            return {
+              rowCount: 1,
+              rows: [
+                {
+                  id: SESSION_ID,
+                  user_id: USER_ID,
+                  hospital_id: HOSPITAL_ID,
+                  membership_id: MEMBERSHIP_ID,
+                  context_type: 'STAFF',
+                  token_family_id: 'fam-1',
+                  user_access_version: 1,
+                  hospital_access_version: 1,
+                  membership_access_version: 1,
+                  expires_at: new Date(Date.now() + 3600_000).toISOString(),
+                  revoked_at: null,
+                  version: 1,
+                  email: 'doctor@apexcare.local',
+                  display_name: 'Dr. Arjun',
+                  status: 'ACTIVE',
+                  access_version: 1,
+                },
+              ],
+            };
+          }
+          if (text.includes('FROM memberships')) {
+            if (params[1] === HOSPITAL_ID) return { rowCount: 1, rows: [staffMembership] };
+            return allowed ? { rowCount: 1, rows: [nextMembership] } : { rowCount: 0, rows: [] };
+          }
+          return { rowCount: 1, rows: [] };
+        });
+
+        const res = await request(app)
+          .post('/api/v1/auth/refresh')
+          .send({ refreshToken, hospitalId });
+
+        if (!expected) {
+          expect(res.status).toBe(403);
+          expect(
+            mockClientQuery.mock.calls.some(([sql]) => String(sql).includes('UPDATE sessions'))
+          ).toBe(false);
+          expect(res.headers['set-cookie']).toBeUndefined();
+          return;
         }
-        return { rowCount: 1, rows: [] };
+        expect(res.status).toBe(200);
+        expect(res.body.data.refreshToken).not.toBe(refreshToken);
+        const jwt = await import('../../../../utils/jwt.utils.mjs');
+        expect(jwt.verifyAccessToken(res.body.data.accessToken)).toMatchObject({
+          hospitalId: expected,
+          role: hospitalId ? 'NURSE' : 'DOCTOR',
+          sid: SESSION_ID,
+          sessionVersion: 2,
+        });
+      }
+    );
+
+    it.each([true, false])('restores only an active staff session (active: %s)', async (active) => {
+      mockPoolQuery.mockImplementation(async (sql) => {
+        const text = String(sql);
+        if (text.includes('FROM users')) {
+          return { rowCount: 1, rows: [{ id: USER_ID, status: 'ACTIVE', access_version: 1 }] };
+        }
+        if (text.includes('FROM sessions')) {
+          return active
+            ? {
+                rowCount: 1,
+                rows: [{ hospitalId: HOSPITAL_ID, membershipId: MEMBERSHIP_ID, role: 'DOCTOR' }],
+              }
+            : { rowCount: 0, rows: [] };
+        }
+        return { rowCount: 1, rows: [staffMembership] };
       });
+      const res = await request(app)
+        .get('/api/v1/auth/me')
+        .set('Cookie', `accessToken=${signAccessToken(staffContext)}`);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.status).toBe(active ? 200 : 401);
+      if (active) {
+        expect(res.body.data.context).toMatchObject({
+          contextType: 'STAFF',
+          hospitalId: HOSPITAL_ID,
+          role: 'DOCTOR',
+        });
+        expect(res.body.data.platformRoles).toEqual([]);
+      }
+    });
 
-      const res = await request(app).post('/api/v1/auth/refresh').send({ refreshToken });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data.accessToken).toBeTruthy();
-      expect(res.body.data.refreshToken).toBeTruthy();
+    it('rejects cookie session changes from untrusted browser origins', async () => {
+      const res = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Origin', 'https://untrusted.example')
+        .type('form')
+        .send({ hospitalId: HOSPITAL_ID });
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('UNTRUSTED_ORIGIN');
+      expect(mockClientQuery).not.toHaveBeenCalled();
     });
 
     it('logs out authenticated user on POST /api/v1/auth/logout', async () => {

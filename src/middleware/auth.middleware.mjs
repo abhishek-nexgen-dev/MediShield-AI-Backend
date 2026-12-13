@@ -8,7 +8,6 @@ import { verifyAccessToken } from '../utils/jwt.utils.mjs';
  * Resolve the authenticated user from either our signed JWT or Supabase Auth JWT.
  *
  * @param {string} token
- * @returns {Promise<{ userId: string, email: string | null, accessVersion?: number }>}
  */
 async function resolveTokenIdentity(token) {
   try {
@@ -19,6 +18,7 @@ async function resolveTokenIdentity(token) {
         email: typeof payload.email === 'string' ? payload.email : null,
         accessVersion:
           typeof payload.accessVersion === 'number' ? payload.accessVersion : undefined,
+        staff: payload.contextType === 'STAFF' ? payload : null,
       };
     }
   } catch (jwtErr) {
@@ -38,6 +38,34 @@ async function resolveTokenIdentity(token) {
   }
 
   throw new ApiError(401, 'INVALID_TOKEN', 'Access token is invalid or expired.');
+}
+
+async function requireActiveStaffContext(identity, userId) {
+  const { sid, hospitalId, membershipId, role, sessionVersion } = identity;
+  if (!sid || !hospitalId || !membershipId || !Number.isInteger(sessionVersion)) {
+    throw new ApiError(401, 'TOKEN_REVOKED', 'Please renew your hospital session.');
+  }
+
+  const result = await query(
+    `
+    SELECT s.hospital_id AS "hospitalId", s.membership_id AS "membershipId",
+           h.code AS "hospitalCode", h.display_name AS "hospitalName", r.code AS role
+    FROM sessions s
+    JOIN hospitals h ON h.id = s.hospital_id
+    JOIN memberships m ON m.id = s.membership_id AND m.hospital_id = h.id AND m.user_id = s.user_id
+    JOIN roles r ON r.id = m.role_id
+    WHERE s.id = $1 AND s.user_id = $2 AND s.hospital_id = $3 AND s.membership_id = $4
+      AND s.context_type = 'STAFF' AND s.revoked_at IS NULL AND s.expires_at > now()
+      AND s.user_access_version = $5 AND s.version = $7
+      AND s.hospital_access_version = h.access_version AND s.membership_access_version = m.access_version
+      AND h.status = 'ACTIVE' AND m.status = 'ACTIVE' AND r.code = $6
+    `,
+    [sid, userId, hospitalId, membershipId, identity.accessVersion, role, sessionVersion]
+  );
+  if (result.rowCount === 0) {
+    throw new ApiError(401, 'TOKEN_REVOKED', 'The hospital session has been invalidated.');
+  }
+  return { contextType: 'STAFF', ...result.rows[0] };
 }
 
 /**
@@ -89,6 +117,12 @@ export async function requireAuth(req, _res, next) {
       return next(
         new ApiError(401, 'TOKEN_REVOKED', 'Session has been invalidated. Please sign in again.')
       );
+    }
+
+    if (identity.staff) {
+      const staffContext = await requireActiveStaffContext(identity.staff, user.id);
+      req.auth = { user, platformRoles: [], staffContext, staffSessionId: identity.staff.sid };
+      return next();
     }
 
     const rolesResult = await query(

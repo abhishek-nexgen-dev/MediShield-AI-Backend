@@ -12,6 +12,7 @@ export const login = asyncHandler(async (req, res) => {
     email: req.body.email,
     password: req.body.password,
     hospitalId: req.body.hospitalId,
+    contextType: req.body.contextType,
     userAgent: req.get('user-agent'),
     ip: req.ip,
     requestId: req.requestId,
@@ -29,6 +30,8 @@ export const refresh = asyncHandler(async (req, res) => {
 
   const data = await authService.refreshSession({
     refreshToken,
+    hospitalId: req.body?.hospitalId,
+    contextType: req.body?.contextType,
     requestId: req.requestId,
   });
   setAuthCookiesAndHeader(res, {
@@ -45,6 +48,7 @@ export const logout = asyncHandler(async (req, res) => {
   const data = await authService.logout({
     userId: req.auth.user.id,
     refreshToken,
+    staffSessionId: req.auth.staffSessionId,
     requestId: req.requestId,
   });
   clearAuthCookies(res);
