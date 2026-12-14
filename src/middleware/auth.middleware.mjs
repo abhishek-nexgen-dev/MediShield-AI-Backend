@@ -19,6 +19,7 @@ async function resolveTokenIdentity(token) {
         accessVersion:
           typeof payload.accessVersion === 'number' ? payload.accessVersion : undefined,
         staff: payload.contextType === 'STAFF' ? payload : null,
+        patient: payload.contextType === 'PATIENT',
       };
     }
   } catch (jwtErr) {
@@ -90,6 +91,8 @@ export async function requireAuth(req, _res, next) {
     }
 
     const identity = await resolveTokenIdentity(token);
+    if (identity.patient)
+      throw new ApiError(401, 'INVALID_TOKEN', 'This route does not accept patient sessions.');
 
     const userResult = await query(
       `
@@ -144,6 +147,40 @@ export async function requireAuth(req, _res, next) {
     return next();
   } catch (err) {
     return next(err);
+  }
+}
+
+export async function requirePatientAuth(req, _res, next) {
+  try {
+    const cookies = parseCookies(req.headers.cookie);
+    if (!cookies.patientAccessToken)
+      throw new ApiError(401, 'UNAUTHORIZED', 'Sign in to the patient portal.');
+    const claims = verifyAccessToken(cookies.patientAccessToken);
+    if (
+      claims.contextType !== 'PATIENT' ||
+      claims.role !== 'PATIENT' ||
+      !claims.sid ||
+      !Number.isInteger(claims.sessionVersion) ||
+      !Number.isInteger(claims.accessVersion)
+    ) {
+      throw new ApiError(401, 'INVALID_TOKEN', 'A patient session is required.');
+    }
+    const {
+      rows: [user],
+    } = await query(
+      `SELECT u.id, u.email FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.id = $1 AND u.id = $2 AND s.context_type = 'PATIENT' AND s.revoked_at IS NULL
+        AND s.expires_at > now() AND s.version = $3 AND s.user_access_version = $4
+        AND u.access_version = $4 AND u.status = 'ACTIVE' AND u.email_verified_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM portal_account_roles par JOIN roles r ON r.id = par.role_id
+          WHERE par.user_id = u.id AND par.status = 'ACTIVE' AND r.code = 'PATIENT')`,
+      [claims.sid, claims.sub, claims.sessionVersion, claims.accessVersion]
+    );
+    if (!user) throw new ApiError(401, 'TOKEN_REVOKED', 'The patient session has ended.');
+    req.patientAuth = { ...user, sessionId: claims.sid };
+    return next();
+  } catch (error) {
+    return next(error);
   }
 }
 

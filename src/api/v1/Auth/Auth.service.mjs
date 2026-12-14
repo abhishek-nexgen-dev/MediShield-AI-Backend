@@ -28,8 +28,17 @@ function sha256Digest(value) {
  * @param {string} userId
  * @param {string | undefined} hospitalId
  */
-async function resolveUserContext(userId, hospitalId, staffOnly) {
-  if (staffOnly || hospitalId) return resolveStaffContext(query, userId, hospitalId);
+async function resolveUserContext(userId, hospitalId, contextType) {
+  if (contextType === 'PATIENT') {
+    if (hospitalId)
+      throw new ApiError(
+        422,
+        'INVALID_PORTAL_CONTEXT',
+        'A portal account signs in without hospital selection.'
+      );
+    return resolvePatientContext(query, userId);
+  }
+  if (contextType === 'STAFF' || hospitalId) return resolveStaffContext(query, userId, hospitalId);
 
   const platformRes = await query(
     `
@@ -57,6 +66,27 @@ async function resolveUserContext(userId, hospitalId, staffOnly) {
   }
 
   return resolveStaffContext(query, userId);
+}
+
+async function resolvePatientContext(runQuery, userId) {
+  const { rowCount } = await runQuery(
+    `SELECT 1 FROM portal_account_roles par JOIN roles r ON r.id = par.role_id JOIN users u ON u.id = par.user_id
+     WHERE par.user_id = $1 AND par.status = 'ACTIVE' AND r.code = 'PATIENT'
+       AND u.status = 'ACTIVE' AND u.email_verified_at IS NOT NULL`,
+    [userId]
+  );
+  if (!rowCount)
+    throw new ApiError(403, 'NO_ACTIVE_ROLE_CONTEXT', 'A verified patient account is required.');
+  return {
+    contextType: 'PATIENT',
+    role: 'PATIENT',
+    hospitalId: null,
+    membershipId: null,
+    hospitalCode: null,
+    hospitalName: null,
+    hospitalAccessVersion: null,
+    membershipAccessVersion: null,
+  };
 }
 
 async function resolveStaffContext(runQuery, userId, hospitalId, membershipId) {
@@ -135,6 +165,10 @@ export async function login({
 
   const user = userRes.rows[0];
 
+  if (contextType === 'PATIENT' && (user.status !== 'ACTIVE' || !user.password_hash)) {
+    throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+  }
+
   if (user.status === 'PENDING') {
     throw new ApiError(
       403,
@@ -159,7 +193,7 @@ export async function login({
     throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
   }
 
-  const context = await resolveUserContext(user.id, hospitalId, contextType === 'STAFF');
+  const context = await resolveUserContext(user.id, hospitalId, contextType);
 
   const sessionId = randomUUID();
   const tokenFamilyId = randomUUID();
@@ -170,7 +204,7 @@ export async function login({
     contextType: context.contextType,
     ...(context.hospitalId ? { hospitalId: context.hospitalId } : {}),
     ...(context.membershipId ? { membershipId: context.membershipId } : {}),
-    ...(context.contextType === 'STAFF' ? { sid: sessionId, sessionVersion: 1 } : {}),
+    ...(context.contextType !== 'PLATFORM' ? { sid: sessionId, sessionVersion: 1 } : {}),
     accessVersion: Number(user.access_version),
   };
 
@@ -299,6 +333,14 @@ export async function refreshSession({ refreshToken, hospitalId, contextType, re
       throw new ApiError(401, 'TOKEN_REVOKED', 'Session has been invalidated.');
     }
 
+    if ((session.context_type === 'PATIENT') !== (contextType === 'PATIENT')) {
+      throw new ApiError(
+        403,
+        'NO_ACTIVE_ROLE_CONTEXT',
+        'The refresh session has a different account context.'
+      );
+    }
+
     let context;
     if (session.context_type === 'STAFF') {
       const runQuery = client.query.bind(client);
@@ -320,6 +362,8 @@ export async function refreshSession({ refreshToken, hospitalId, contextType, re
           : current;
     } else if (hospitalId || contextType === 'STAFF') {
       throw new ApiError(403, 'NO_ACTIVE_ROLE_CONTEXT', 'A staff session is required.');
+    } else if (session.context_type === 'PATIENT') {
+      context = await resolvePatientContext(client.query.bind(client), session.user_id);
     }
 
     const tokenPayload = {
@@ -398,10 +442,10 @@ export async function refreshSession({ refreshToken, hospitalId, contextType, re
 /**
  * Revoke the active refresh session (or all sessions if no refreshToken is passed).
  */
-export async function logout({ userId, refreshToken, staffSessionId, requestId }) {
+export async function logout({ userId, refreshToken, sessionId, requestId }) {
   await ensureAuthSchema();
 
-  if (staffSessionId || refreshToken) {
+  if (sessionId || refreshToken) {
     await query(
       `
       UPDATE sessions
@@ -409,11 +453,7 @@ export async function logout({ userId, refreshToken, staffSessionId, requestId }
       WHERE user_id = $1 AND revoked_at IS NULL
         AND (($2::uuid IS NOT NULL AND id = $2) OR refresh_token_digest = $3)
       `,
-      [
-        userId,
-        staffSessionId ?? null,
-        !staffSessionId && refreshToken ? sha256Digest(refreshToken) : null,
-      ]
+      [userId, sessionId ?? null, !sessionId && refreshToken ? sha256Digest(refreshToken) : null]
     );
   } else {
     await query(

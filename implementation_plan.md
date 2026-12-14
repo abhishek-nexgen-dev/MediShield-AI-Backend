@@ -3414,13 +3414,13 @@ None
 
 ### M04A — Patient accounts, patient portal and caregiver access
 
-**Dependencies:** M02, M02A, M04 (identity/link slice); M14/M15 for released clinical records, M18 for referrals. **Owner:** Abhishek; Akanksha helps verify safe display. **Status:** New proposed module.
+**Dependencies:** M02, M02A, M04 (identity/link slice); M14/M15 for released clinical records, M18 for referrals. **Owner:** Abhishek; Akanksha helps verify safe display. **Status:** Verified accounts and staff-reviewed links are implemented. Clinical dashboard, records, grants, and corrections are planned. See the [patient portal API guide](src/api/v1/PatientPortal/patient-portal.api.doc.md).
 
 **Goal:** A patient can view their own authorized records after identity verification. The hospital can still treat a patient who has no smartphone, no email, no national ID or no portal account.
 
 #### Step-by-step flow
 
-1. Reception creates the medical patient record and local MRN first. Patient portal signup creates only a login account; email verification proves contact ownership, not patient identity. A verified account starts with zero record access.
+1. Reception creates the medical patient record and local MRN. Patient portal signup starts an email challenge. The patient chooses a password after receiving the verification code. A verified account starts with zero record access.
 2. Authorized intake identity reviewer checks patient identity and a verified contact through the hospital's approved process. Issue a short-lived recipient-bound invitation; never use a wristband QR or a supplied Aadhaar/ABHA number as a login credential.
 3. Patient accepts invite and submits link request. Reviewer verifies exact match and approves; create active portal link. Multiple hospital records may be linked only after each hospital's verification/authorized exchange. No national/global patient search and no automatic merge.
 4. Patient logs in through existing auth, selects their verified link, sees only released information: encounter summaries, reviewed reports, discharge documents and approved medication information where published. Do not expose raw telemetry, unreviewed AI results, staff notes or another patient's data by default. Display release date/version and source.
@@ -3441,8 +3441,7 @@ None
 
 ```json
 {
-  "email": "patient@example.test",
-  "password": "<new-password>"
+  "email": "patient@example.test"
 }
 ```
 
@@ -3456,7 +3455,7 @@ None
 
 **Errors / rules:** 429 RATE_LIMITED
 
-**How it works:** Create pending account or generic existing-account response; no patient records available.
+**How it works:** Email a verification code when the address can register and return a generic response. The account is created on successful verification.
 
 ##### M04A.02 — `POST /patient-portal/accounts/verify`
 
@@ -3467,7 +3466,9 @@ None
 
 ```json
 {
-  "token": "<verification-token>"
+  "token": "<verification-token>",
+  "password": "<new-password>",
+  "confirmPassword": "<new-password>"
 }
 ```
 
@@ -3492,8 +3493,10 @@ None
 
 ```json
 {
-  "verifiedContactRef": "contact_01",
-  "reason": "Patient requested portal access"
+  "expectedVersion": 1,
+  "evidenceRef": "identity_review_01",
+  "identityConfirmed": true,
+  "contactConfirmed": true
 }
 ```
 
@@ -3528,7 +3531,7 @@ None
 ```json
 {
   "id": "plr_01",
-  "status": "PENDING_REVIEW"
+  "status": "PENDING"
 }
 ```
 
@@ -3552,7 +3555,7 @@ None — no request body.
   "items": [
     {
       "id": "plr_01",
-      "status": "PENDING_REVIEW"
+      "status": "PENDING"
     }
   ],
   "nextCursor": null
@@ -3574,6 +3577,7 @@ None — no request body.
 {
   "decision": "APPROVE",
   "evidenceRef": "identity_review_01",
+  "identityConfirmed": true,
   "expectedVersion": 1,
   "reason": "Verified patient match"
 }
@@ -3595,7 +3599,7 @@ None — no request body.
 
 ##### M04A.07 — `POST /patients/{patientId}/portal-links/{linkId}/revoke`
 
-**Who can use it:** Identity reviewer or linked patient with recent auth  
+**Who can use it:** Identity reviewer. Patient-initiated revocation remains planned.<br>
 **Success:** HTTP 200
 
 **Request:**

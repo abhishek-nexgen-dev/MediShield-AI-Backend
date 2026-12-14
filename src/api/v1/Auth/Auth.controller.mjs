@@ -6,8 +6,11 @@ import {
   setAuthCookiesAndHeader,
 } from '../../../utils/cookie.utils.mjs';
 import * as authService from './Auth.service.mjs';
+import { limitPublicPortalAction } from '../PatientPortal/PortalBudget.mjs';
 
 export const login = asyncHandler(async (req, res) => {
+  const patient = req.body.contextType === 'PATIENT';
+  if (patient) await limitPublicPortalAction(req.ip, 'PORTAL_LOGIN_ATTEMPT', 30);
   const data = await authService.login({
     email: req.body.email,
     password: req.body.password,
@@ -20,13 +23,16 @@ export const login = asyncHandler(async (req, res) => {
   setAuthCookiesAndHeader(res, {
     accessToken: data.accessToken,
     refreshToken: data.refreshToken,
+    patient,
   });
-  return sendSuccess(res, 200, data);
+  return sendSuccess(res, 200, patient ? { user: data.user, context: data.context } : data);
 });
 
 export const refresh = asyncHandler(async (req, res) => {
   const cookies = req.cookies ?? parseCookies(req.headers.cookie);
-  const refreshToken = req.body?.refreshToken || cookies.refreshToken;
+  const patient = req.body?.contextType === 'PATIENT';
+  const refreshToken =
+    req.body?.refreshToken || (patient ? cookies.patientRefreshToken : cookies.refreshToken);
 
   const data = await authService.refreshSession({
     refreshToken,
@@ -37,8 +43,9 @@ export const refresh = asyncHandler(async (req, res) => {
   setAuthCookiesAndHeader(res, {
     accessToken: data.accessToken,
     refreshToken: data.refreshToken,
+    patient,
   });
-  return sendSuccess(res, 200, data);
+  return sendSuccess(res, 200, patient ? { refreshed: true } : data);
 });
 
 export const logout = asyncHandler(async (req, res) => {
@@ -48,7 +55,7 @@ export const logout = asyncHandler(async (req, res) => {
   const data = await authService.logout({
     userId: req.auth.user.id,
     refreshToken,
-    staffSessionId: req.auth.staffSessionId,
+    sessionId: req.auth.staffSessionId,
     requestId: req.requestId,
   });
   clearAuthCookies(res);

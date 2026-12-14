@@ -2,6 +2,8 @@
 
 Base URL: `/api/v1/auth`
 
+Verified patient accounts use `contextType: "PATIENT"` for sign-in and refresh. They receive separate HttpOnly patient cookies and use `POST /api/v1/patient-portal/logout` to end that session. See the [patient account guide](../PatientPortal/patient-portal.api.doc.md#patient-accounts).
+
 ---
 
 ## 1. Universal Login (`POST /api/v1/auth/login`)

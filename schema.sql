@@ -285,6 +285,7 @@ CREATE TABLE invitations (
     recipient_phone text,
     recipient_user_id uuid REFERENCES users(id),
     token_digest bytea NOT NULL UNIQUE,
+    patient_link_id uuid,
     purpose text NOT NULL CHECK (purpose IN ('PLATFORM_ADMIN', 'HOSPITAL_ADMIN', 'STAFF', 'PORTAL_LINK', 'CAREGIVER')),
     scope jsonb NOT NULL DEFAULT '{}',
     expires_at timestamptz NOT NULL,
@@ -363,6 +364,7 @@ CREATE TABLE auth_challenges (
     user_id uuid REFERENCES users(id),
     purpose text NOT NULL,
     challenge_digest bytea NOT NULL UNIQUE,
+    recipient_email text,
     code_digest bytea,
     expires_at timestamptz NOT NULL,
     consumed_at timestamptz,
@@ -874,6 +876,7 @@ CREATE TABLE portal_link_requests (
     reviewed_by uuid REFERENCES users(id),
     reviewed_at timestamptz,
     reason text,
+    evidence_reference text,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     version integer NOT NULL DEFAULT 1 CHECK (version > 0),
@@ -2888,6 +2891,9 @@ ALTER TABLE credential_reviews ADD CONSTRAINT fk_credential_reviews_043 FOREIGN 
 
 ALTER TABLE upload_intents ADD CONSTRAINT fk_upload_intents_044 FOREIGN KEY (hospital_id, object_id) REFERENCES objects (hospital_id, id) ON DELETE RESTRICT;
 
+ALTER TABLE invitations ADD CONSTRAINT fk_portal_invitation_patient
+  FOREIGN KEY (hospital_id, patient_link_id) REFERENCES hospital_patient_links (hospital_id, id) ON DELETE RESTRICT;
+
 ALTER TABLE portal_link_requests ADD CONSTRAINT fk_portal_link_requests_045 FOREIGN KEY (hospital_id, patient_link_id) REFERENCES hospital_patient_links (hospital_id, id) ON DELETE RESTRICT;
 
 ALTER TABLE portal_link_requests ADD CONSTRAINT fk_portal_link_requests_046 FOREIGN KEY (hospital_id, proof_object_id, patient_link_id) REFERENCES objects (hospital_id, id, patient_link_id) ON DELETE RESTRICT;
@@ -3662,6 +3668,15 @@ CREATE INDEX ix_fk_vaccinations_215 ON vaccinations (hospital_id, admission_id, 
 
 CREATE INDEX ix_query_memberships ON memberships (hospital_id, status);
 
+CREATE INDEX ix_portal_verification_recipient
+  ON auth_challenges (recipient_email, created_at) WHERE purpose = 'PATIENT_PORTAL_EMAIL';
+CREATE INDEX ix_portal_invitation_patient
+  ON invitations (hospital_id, patient_link_id, created_at) WHERE purpose = 'PORTAL_LINK';
+CREATE INDEX ix_portal_link_request_user ON portal_link_requests (user_id, created_at DESC, id DESC);
+CREATE INDEX ix_portal_link_user ON patient_portal_links (user_id, id);
+CREATE INDEX ix_portal_public_budget
+  ON audit_events (ip_hash, action, occurred_at) WHERE action IN ('PORTAL_SIGNUP_ATTEMPT', 'PORTAL_VERIFY_ATTEMPT', 'PORTAL_LOGIN_ATTEMPT');
+
 CREATE INDEX ix_query_hospital_patient_links ON hospital_patient_links (hospital_id, patient_id);
 
 CREATE INDEX ix_query_admissions ON admissions (hospital_id, patient_link_id, admitted_at DESC);
@@ -4175,6 +4190,9 @@ INSERT INTO roles(code,name,scope,description) VALUES
  ('DEVICE','IoT Device','SERVICE','Restricted telemetry'),
  ('SERVICE','Service Worker','SERVICE','Approved background operation');
 
+INSERT INTO permissions (code, description)
+VALUES ('PATIENT_PORTAL_REVIEW', 'Verify a local patient identity and review the hospital portal link');
+
 -- Row-level security is a tenant isolation backstop, NOT complete authorization.
 -- A trusted backend must derive hospital context from a verified session and set it
 -- in each transaction (SET LOCAL or set_config(..., true)); never trust a client value.
@@ -4313,6 +4331,22 @@ CREATE POLICY tenant_scope ON portal_link_requests USING (hospital_id = medishie
 ALTER TABLE patient_portal_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE patient_portal_links FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_scope ON patient_portal_links USING (hospital_id = medishield.current_hospital_id()) WITH CHECK (hospital_id = medishield.current_hospital_id());
+
+CREATE POLICY portal_request_owner_read ON portal_link_requests FOR SELECT
+  USING (user_id = nullif(current_setting('medishield.portal_user_id', true), '')::uuid);
+
+CREATE POLICY portal_link_owner_read ON patient_portal_links FOR SELECT
+  USING (user_id = nullif(current_setting('medishield.portal_user_id', true), '')::uuid);
+
+CREATE POLICY portal_local_record_owner_read ON hospital_patient_links FOR SELECT USING (
+  EXISTS (
+    SELECT 1 FROM patient_portal_links pl
+    WHERE pl.hospital_id = hospital_patient_links.hospital_id AND pl.patient_link_id = hospital_patient_links.id
+      AND pl.user_id = nullif(current_setting('medishield.portal_user_id', true), '')::uuid
+      AND pl.status = 'ACTIVE' AND pl.revoked_at IS NULL
+  )
+);
+
 
 ALTER TABLE caregiver_grants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE caregiver_grants FORCE ROW LEVEL SECURITY;
@@ -4644,6 +4678,7 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA medishield FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA medishield FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES IN SCHEMA medishield REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES IN SCHEMA medishield REVOKE ALL ON TABLES FROM PUBLIC;
+
 COMMIT;
 
 -- ============================================================================

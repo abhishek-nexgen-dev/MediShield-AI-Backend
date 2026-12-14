@@ -192,6 +192,25 @@ export async function ensureDatabaseAndSchema() {
       );
       await withTransaction((client) => client.query(migration));
     }
+    const portalSchema = await pool.query(
+      `SELECT to_regclass($1) IS NOT NULL AS present, EXISTS (
+         SELECT 1 FROM pg_constraint
+         WHERE conrelid = to_regclass($2) AND conname = 'fk_portal_invitation_patient'
+       ) AS migrated`,
+      [`${schemaName}.patient_portal_links`, `${schemaName}.invitations`]
+    );
+    if (portalSchema.rows[0].present && !portalSchema.rows[0].migrated) {
+      const migration = await readFile(
+        resolve('migrations/002-patient-portal-linking.sql'),
+        'utf8'
+      );
+      await withTransaction(async (client) => {
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtextextended('patient-portal-migration', 0))"
+        );
+        await client.query(migration);
+      });
+    }
   }
 
   if (pgvectorActive) {

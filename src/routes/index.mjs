@@ -5,6 +5,7 @@ import hospitalDashboardRoutes from '../api/v1/Hospital/Hospital.dashboard.route
 import hospitalInventoryRoutes from '../api/v1/Hospital/Hospital.inventory.routes.mjs';
 import hospitalRoutes from '../api/v1/Hospital/Hospital.routes.mjs';
 import patientRoutes from '../api/v1/Patient/Patient.routes.mjs';
+import patientPortalRoutes from '../api/v1/PatientPortal/PatientPortal.routes.mjs';
 import platformRoutes from '../api/v1/Platform/Platform.routes.mjs';
 import statusRoutes from '../api/v1/Status/Status.routes.mjs';
 import whatsappRoutes from '../api/v1/WhatsApp/WhatsApp.routes.mjs';
@@ -23,6 +24,7 @@ v1Router.use('/hospitals', hospitalRoutes);
 v1Router.use('/hospital-admin', hospitalDashboardRoutes);
 v1Router.use(hospitalInventoryRoutes);
 v1Router.use(admissionRoutes);
+v1Router.use(patientPortalRoutes);
 v1Router.use('/patients', patientRoutes);
 v1Router.use('/patients/:patientId/whatsapp', whatsappRoutes);
 v1Router.use('/platform', platformRoutes);

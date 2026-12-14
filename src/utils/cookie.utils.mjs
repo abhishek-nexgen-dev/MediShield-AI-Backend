@@ -32,7 +32,7 @@ export function parseCookies(cookieHeader) {
  * @param {import('express').Response} res
  * @param {{ accessToken: string, refreshToken?: string }} tokens
  */
-export function setAuthCookiesAndHeader(res, { accessToken, refreshToken }) {
+export function setAuthCookiesAndHeader(res, { accessToken, refreshToken, patient = false }) {
   const baseCookieOptions = {
     httpOnly: true,
     secure: DOTENV.IS_PRODUCTION,
@@ -40,14 +40,14 @@ export function setAuthCookiesAndHeader(res, { accessToken, refreshToken }) {
     path: '/',
   };
 
-  res.setHeader('Authorization', `Bearer ${accessToken}`);
-  res.cookie('accessToken', accessToken, {
+  if (!patient) res.setHeader('Authorization', `Bearer ${accessToken}`);
+  res.cookie(patient ? 'patientAccessToken' : 'accessToken', accessToken, {
     ...baseCookieOptions,
     maxAge: ACCESS_COOKIE_MAX_AGE_MS,
   });
 
   if (refreshToken) {
-    res.cookie('refreshToken', refreshToken, {
+    res.cookie(patient ? 'patientRefreshToken' : 'refreshToken', refreshToken, {
       ...baseCookieOptions,
       maxAge: REFRESH_COOKIE_MAX_AGE_MS,
     });
@@ -58,7 +58,7 @@ export function setAuthCookiesAndHeader(res, { accessToken, refreshToken }) {
  * Clear `accessToken` and `refreshToken` cookies on logout.
  * @param {import('express').Response} res
  */
-export function clearAuthCookies(res) {
+export function clearAuthCookies(res, patient = false) {
   const baseCookieOptions = {
     httpOnly: true,
     secure: DOTENV.IS_PRODUCTION,
@@ -66,6 +66,6 @@ export function clearAuthCookies(res) {
     path: '/',
   };
 
-  res.clearCookie('accessToken', baseCookieOptions);
-  res.clearCookie('refreshToken', baseCookieOptions);
+  res.clearCookie(patient ? 'patientAccessToken' : 'accessToken', baseCookieOptions);
+  res.clearCookie(patient ? 'patientRefreshToken' : 'refreshToken', baseCookieOptions);
 }

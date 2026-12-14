@@ -9,7 +9,7 @@ export const loginSchema = {
       .required(),
     password: Joi.string().min(1).required(),
     hospitalId: Joi.string().uuid().optional(),
-    contextType: Joi.string().valid('STAFF').optional(),
+    contextType: Joi.string().valid('STAFF', 'PATIENT').optional(),
   }),
 };
 
@@ -17,7 +17,7 @@ export const refreshSchema = {
   body: Joi.object({
     refreshToken: Joi.string().trim().min(10).optional(),
     hospitalId: Joi.string().uuid().optional(),
-    contextType: Joi.string().valid('STAFF').optional(),
+    contextType: Joi.string().valid('STAFF', 'PATIENT').optional(),
   }),
 };
 
