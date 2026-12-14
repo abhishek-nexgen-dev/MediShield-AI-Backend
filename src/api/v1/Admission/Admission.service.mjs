@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import config from '../../../config/config.mjs';
 import { withTransaction } from '../../../config/db.config.mjs';
 import { ApiError } from '../../../utils/ApiError.mjs';
 
@@ -232,6 +233,17 @@ const admissionFields = `
   a.id, a.patient_link_id AS "patientId", a.encounter_number AS "encounterNumber", a.version,
   a.status, a.admitted_at AS "admittedAt"`;
 
+const intakeFields = `l.mrn,
+  coalesce(l.local_display_name, p.display_name, concat_ws(' ',p.given_name,p.family_name)) AS "patientName",
+  b.id AS "bedId", b.label AS "bedLabel", w.name AS "wardName"`;
+
+const admissionWithBed = `FROM admissions a
+  JOIN hospital_patient_links l ON l.hospital_id = a.hospital_id AND l.id = a.patient_link_id
+  JOIN patients p ON p.id = l.patient_id
+  LEFT JOIN bed_assignments ba ON ba.hospital_id = a.hospital_id AND ba.admission_id = a.id AND ba.ended_at IS NULL
+  LEFT JOIN beds b ON b.hospital_id = ba.hospital_id AND b.id = ba.bed_id
+  LEFT JOIN wards w ON w.hospital_id = b.hospital_id AND w.id = b.ward_id`;
+
 export function admitPatient({ patientId, admissionDecisionId, bedId, key, ...context }) {
   return scoped(context, 'RECEPTIONIST', async (client, staff, userId) => {
     const { hospitalId } = staff;
@@ -366,14 +378,7 @@ export function admitPatient({ patientId, admissionDecisionId, bedId, key, ...co
 export function listAdmissions({ cursor, patientId, limit, ...context }) {
   return scoped(context, 'RECEPTIONIST', async (client, staff) => {
     const { rows } = await client.query(
-      `SELECT ${admissionFields}, l.mrn,
-         coalesce(l.local_display_name, p.display_name, concat_ws(' ',p.given_name,p.family_name)) AS "patientName",
-         b.id AS "bedId", b.label AS "bedLabel", w.name AS "wardName"
-       FROM admissions a JOIN hospital_patient_links l ON l.hospital_id = a.hospital_id AND l.id = a.patient_link_id
-       JOIN patients p ON p.id = l.patient_id
-       LEFT JOIN bed_assignments ba ON ba.hospital_id = a.hospital_id AND ba.admission_id = a.id AND ba.ended_at IS NULL
-       LEFT JOIN beds b ON b.hospital_id = ba.hospital_id AND b.id = ba.bed_id
-       LEFT JOIN wards w ON w.hospital_id = b.hospital_id AND w.id = b.ward_id
+      `SELECT ${admissionFields}, ${intakeFields} ${admissionWithBed}
        WHERE a.hospital_id = $1 AND a.status IN ('ACTIVE','DISCHARGE_PENDING')
          AND ($4::uuid IS NULL OR a.patient_link_id = $4)
          AND ($2::uuid IS NULL OR (a.created_at,a.id) < (
@@ -384,5 +389,191 @@ export function listAdmissions({ cursor, patientId, limit, ...context }) {
     );
     const items = rows.slice(0, limit);
     return { items, nextCursor: rows.length > limit ? items.at(-1).id : null };
+  });
+}
+
+export function getAdmission({ admissionId, ...context }) {
+  return scoped(context, 'RECEPTIONIST', async (client, staff) => {
+    const {
+      rows: [admission],
+    } = await client.query(
+      `SELECT ${admissionFields}, ${intakeFields}, CASE WHEN wb.id IS NOT NULL THEN
+           json_build_object('id', wb.id, 'expiresAt', wb.expires_at, 'expired', wb.expires_at <= now())
+         END AS wristband
+       ${admissionWithBed}
+       LEFT JOIN wristbands wb ON wb.hospital_id = a.hospital_id AND wb.admission_id = a.id AND wb.revoked_at IS NULL
+       WHERE a.hospital_id = $1 AND a.id = $2`,
+      [staff.hospitalId, admissionId]
+    );
+    if (!admission) throw new ApiError(404, 'ADMISSION_NOT_FOUND', 'Admission not found.');
+    return admission;
+  });
+}
+
+function wristbandDigest(qrPayload) {
+  return createHash('sha256').update(qrPayload).digest();
+}
+
+function wristbandPayload(hospitalId, admissionId, id) {
+  if (!config.security.wristbandTokenKey) {
+    throw new ApiError(503, 'WRISTBANDS_UNCONFIGURED', 'Wristband printing is not configured.');
+  }
+  // A random band ID and a private issuance key let reprints recover the same token.
+  const token = createHmac('sha256', config.security.wristbandTokenKey)
+    .update(`wristband:v1:${hospitalId}:${admissionId}:${id}`)
+    .digest('base64url');
+  return `ms:wristband:${token}`;
+}
+
+async function lockWristband(client, hospitalId, admissionId) {
+  const {
+    rows: [admission],
+  } = await client.query(
+    `SELECT a.status, (l.archived_at IS NULL AND l.identity_status NOT IN ('MERGED','REJECTED')
+       AND p.status IN ('PROVISIONAL','ACTIVE')) AS "patientEligible"
+     FROM admissions a JOIN hospital_patient_links l ON l.hospital_id = a.hospital_id AND l.id = a.patient_link_id
+     JOIN patients p ON p.id = l.patient_id
+     WHERE a.hospital_id = $1 AND a.id = $2 FOR UPDATE OF a FOR SHARE OF l,p`,
+    [hospitalId, admissionId]
+  );
+  if (!admission) throw new ApiError(404, 'ADMISSION_NOT_FOUND', 'Admission not found.');
+  if (!admission.patientEligible || !['ACTIVE', 'DISCHARGE_PENDING'].includes(admission.status)) {
+    throw new ApiError(422, 'ADMISSION_CLOSED', 'Wristbands require an active admission.');
+  }
+  const {
+    rows: [band],
+  } = await client.query(
+    `SELECT id, token_digest, expires_at AS "expiresAt", expires_at <= now() AS expired
+     FROM wristbands WHERE hospital_id = $1 AND admission_id = $2 AND revoked_at IS NULL FOR UPDATE`,
+    [hospitalId, admissionId]
+  );
+  return band;
+}
+
+export function issueWristband({ admissionId, replaceExisting, expectedWristbandId, ...context }) {
+  return scoped(context, 'RECEPTIONIST', async (client, staff, userId) => {
+    const { hospitalId } = staff;
+    const previous = await lockWristband(client, hospitalId, admissionId);
+    if (replaceExisting && previous?.id !== expectedWristbandId) {
+      throw new ApiError(
+        409,
+        'WRISTBAND_CHANGED',
+        'The wristband has changed. Refresh the admission.'
+      );
+    }
+    if (previous && !replaceExisting) {
+      throw new ApiError(
+        409,
+        'ACTIVE_WRISTBAND_EXISTS',
+        'A wristband is already recorded. Refresh the admission.'
+      );
+    }
+    const id = randomUUID();
+    const qrPayload = wristbandPayload(hospitalId, admissionId, id);
+    if (replaceExisting) {
+      await client.query(
+        `UPDATE wristbands SET revoked_at = now(), revoke_reason = 'REPLACED'
+         WHERE hospital_id = $1 AND id = $2`,
+        [hospitalId, previous.id]
+      );
+      await audit(
+        client,
+        staff,
+        userId,
+        'WRISTBAND_REPLACED',
+        'WRISTBAND',
+        previous.id,
+        context.requestId
+      );
+    }
+    const {
+      rows: [band],
+    } = await client.query(
+      `INSERT INTO wristbands (id,hospital_id,admission_id,token_digest,issued_by,expires_at)
+       VALUES ($1,$2,$3,$4,$5,now() + make_interval(hours => $6))
+       RETURNING id, expires_at AS "expiresAt"`,
+      [
+        id,
+        hospitalId,
+        admissionId,
+        wristbandDigest(qrPayload),
+        userId,
+        config.security.wristbandTtlHours,
+      ]
+    );
+    await audit(client, staff, userId, 'WRISTBAND_ISSUED', 'WRISTBAND', id, context.requestId);
+    return { ...band, admissionId, qrPayload };
+  });
+}
+
+export function reprintWristband({ admissionId, wristbandId, ...context }) {
+  return scoped(context, 'RECEPTIONIST', async (client, staff, userId) => {
+    const band = await lockWristband(client, staff.hospitalId, admissionId);
+    if (band?.id !== wristbandId) {
+      throw new ApiError(
+        409,
+        'WRISTBAND_CHANGED',
+        'The wristband has changed. Refresh the admission.'
+      );
+    }
+    if (band.expired)
+      throw new ApiError(
+        410,
+        'BAND_EXPIRED_OR_REVOKED',
+        'Replace the expired wristband before printing.'
+      );
+    const qrPayload = wristbandPayload(staff.hospitalId, admissionId, band.id);
+    if (!wristbandDigest(qrPayload).equals(band.token_digest)) {
+      throw new ApiError(409, 'WRISTBAND_KEY_CHANGED', 'Replace this wristband before printing.');
+    }
+    await audit(
+      client,
+      staff,
+      userId,
+      'WRISTBAND_REPRINT_PREPARED',
+      'WRISTBAND',
+      band.id,
+      context.requestId
+    );
+    return { id: band.id, admissionId, expiresAt: band.expiresAt, qrPayload };
+  });
+}
+
+export function resolveWristband({ qrPayload, ...context }) {
+  return scoped(context, 'RECEPTIONIST', async (client, staff, userId) => {
+    const {
+      rows: [band],
+    } = await client.query(
+      `SELECT wb.id, a.id AS "admissionId", a.patient_link_id AS "patientId",
+         coalesce(l.local_display_name,p.display_name,concat_ws(' ',p.given_name,p.family_name)) AS "displayName",
+         (wb.revoked_at IS NOT NULL OR wb.expires_at <= now()
+           OR a.status NOT IN ('ACTIVE','DISCHARGE_PENDING')) AS inactive
+       FROM wristbands wb
+       JOIN admissions a ON a.hospital_id = wb.hospital_id AND a.id = wb.admission_id
+       JOIN hospital_patient_links l ON l.hospital_id = a.hospital_id AND l.id = a.patient_link_id
+       JOIN patients p ON p.id = l.patient_id
+       WHERE wb.hospital_id = $1 AND wb.token_digest = $2
+         AND l.archived_at IS NULL AND l.identity_status NOT IN ('MERGED','REJECTED')
+         AND p.status IN ('PROVISIONAL','ACTIVE')`,
+      [staff.hospitalId, wristbandDigest(qrPayload)]
+    );
+    if (!band) throw new ApiError(404, 'INVALID_OR_OUT_OF_SCOPE_BAND', 'Wristband not found.');
+    if (band.inactive)
+      throw new ApiError(410, 'BAND_EXPIRED_OR_REVOKED', 'This wristband is no longer active.');
+    await audit(
+      client,
+      staff,
+      userId,
+      'WRISTBAND_RESOLVED',
+      'WRISTBAND',
+      band.id,
+      context.requestId
+    );
+    return {
+      admissionId: band.admissionId,
+      patientId: band.patientId,
+      displayName: band.displayName,
+      bandStatus: 'ACTIVE',
+    };
   });
 }

@@ -3233,7 +3233,9 @@ Query: wardId?, status?, patientId?, limit?, cursor?
 
 ##### M04.11 — `GET /admissions/{admissionId}`
 
-**Authorization:** Assigned staff  
+The current reception API returns intake details, the current bed assignment, and wristband metadata. See the [admission API guide](src/api/v1/Admission/admission.api.doc.md#admission-details-and-wristbands).
+
+**Authorization:** Receptionist in the selected hospital<br>
 **Success:** HTTP 200
 
 **Request:**
@@ -3286,7 +3288,9 @@ None
 
 ##### M04.13 — `POST /admissions/{admissionId}/wristbands`
 
-**Authorization:** Assigned intake/nurse  
+The reception API also supports `POST /admissions/{admissionId}/wristbands/reprint` with the current `wristbandId`. Replacement requires `expectedWristbandId`. See the [admission API guide](src/api/v1/Admission/admission.api.doc.md#admission-details-and-wristbands).
+
+**Authorization:** Receptionist in the selected hospital<br>
 **Success:** HTTP 201
 
 **Request:**
@@ -3311,7 +3315,7 @@ None
 
 ##### M04.14 — `POST /wristbands/resolve`
 
-**Authorization:** Assigned staff  
+**Authorization:** Receptionist in the selected hospital<br>
 **Success:** HTTP 200
 
 **Request:**

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { jest } from '@jest/globals';
 import request from 'supertest';
 
@@ -12,6 +13,7 @@ jest.unstable_mockModule('../../../../config/db.config.mjs', () => ({
   closeDbPool: jest.fn(),
 }));
 
+process.env.WRISTBAND_TOKEN_KEY ||= 'synthetic-wristband-key-for-test-only';
 const { createApp } = await import('../../../../index.mjs');
 const { signAccessToken } = await import('../../../../utils/jwt.utils.mjs');
 const app = createApp();
@@ -171,4 +173,84 @@ it('requires explicit patient confirmation and clinician role for the queue acti
   expect(unconfirmed.status).toBe(422);
   expect(denied.status).toBe(403);
   expect(withTransaction).not.toHaveBeenCalled();
+});
+
+describe('Admission wristbands', () => {
+  const admissionId = '00000000-0000-4000-8000-000000000051';
+  const path = `/api/v1/admissions/${admissionId}/wristbands`;
+  const expiresAt = '2099-01-01T00:00:00.000Z';
+
+  it('stores a digest and reprints the same code for the same admission', async () => {
+    let band;
+    transactionQuery.mockImplementation(async (sql, args) => {
+      if (sql.includes('FOR UPDATE OF a FOR SHARE')) {
+        return { rows: [{ status: 'ACTIVE', patientEligible: true }] };
+      }
+      if (sql.includes('FROM wristbands WHERE')) return { rows: band ? [band] : [] };
+      if (sql.includes('INSERT INTO wristbands')) {
+        band = { id: args[0], token_digest: args[3], expiresAt, expired: false };
+        return { rows: [{ id: band.id, expiresAt }] };
+      }
+      return { rows: [] };
+    });
+    const issue = await request(app)
+      .post(path)
+      .set('Authorization', bearer('RECEPTIONIST'))
+      .send({});
+    expect(issue.status).toBe(201);
+    expect(issue.body.data).toMatchObject({ hospitalId, admissionId, expiresAt });
+    expect(issue.body.data.qrPayload).toMatch(/^ms:wristband:[A-Za-z0-9_-]{43}$/);
+    expect(band.token_digest).toEqual(
+      createHash('sha256').update(issue.body.data.qrPayload).digest()
+    );
+    const reprint = await request(app)
+      .post(`${path}/reprint`)
+      .set('Authorization', bearer('RECEPTIONIST'))
+      .send({ wristbandId: band.id });
+    expect(reprint.status).toBe(200);
+    expect(reprint.body.data).toEqual(issue.body.data);
+    expect(
+      transactionQuery.mock.calls.filter(([sql]) => sql.includes('INSERT INTO wristbands'))
+    ).toHaveLength(1);
+  });
+
+  it('checks the expected wristband before replacement and rejects an expired reprint', async () => {
+    const saved = '11111111-1111-4111-8111-111111111111';
+    transactionQuery.mockImplementation(async (sql) => {
+      if (sql.includes('FOR UPDATE OF a FOR SHARE'))
+        return { rows: [{ status: 'ACTIVE', patientEligible: true }] };
+      if (sql.includes('FROM wristbands WHERE')) return { rows: [{ id: saved, expired: true }] };
+      return { rows: [] };
+    });
+    const conflict = await request(app)
+      .post(path)
+      .set('Authorization', bearer('RECEPTIONIST'))
+      .send({ replaceExisting: true, expectedWristbandId: admissionId });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error.code).toBe('WRISTBAND_CHANGED');
+    const expired = await request(app)
+      .post(`${path}/reprint`)
+      .set('Authorization', bearer('RECEPTIONIST'))
+      .send({ wristbandId: saved });
+    expect(expired.status).toBe(410);
+    expect(transactionQuery.mock.calls.some(([sql]) => sql.includes('UPDATE wristbands'))).toBe(
+      false
+    );
+  });
+
+  it('rejects invalid or unauthorized scans without reading wristband records', async () => {
+    const fake = 'private input outside the wristband format';
+    const invalid = await request(app)
+      .post('/api/v1/wristbands/resolve')
+      .set('Authorization', bearer('RECEPTIONIST'))
+      .send({ qrPayload: fake });
+    expect(invalid.status).toBe(422);
+    expect(invalid.text).not.toContain(fake);
+    const forbidden = await request(app)
+      .post('/api/v1/wristbands/resolve')
+      .set('Authorization', bearer('HOSPITAL_ADMIN'))
+      .send({ qrPayload: `ms:wristband:${'A'.repeat(43)}` });
+    expect(forbidden.status).toBe(403);
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
 });

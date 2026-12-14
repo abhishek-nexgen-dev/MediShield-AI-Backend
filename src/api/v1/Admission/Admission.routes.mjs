@@ -10,6 +10,7 @@ import * as service from './Admission.service.mjs';
 const router = Router();
 const id = Joi.string().uuid().lowercase();
 const limit = Joi.number().integer().min(1).max(100).default(20);
+const admissionParams = Joi.object({ admissionId: id.required() });
 
 function noStore(_req, res, next) {
   res.setHeader('Cache-Control', 'no-store');
@@ -130,6 +131,64 @@ router.post(
     });
     return [replayed ? 200 : 201, { hospitalId, ...admission }];
   })
+);
+
+router.get(
+  '/admissions/:admissionId',
+  noStore,
+  requireAuth,
+  validate({ params: admissionParams }),
+  endpoint(async (req) => [200, await service.getAdmission({ ...context(req), ...req.params })])
+);
+router.post(
+  '/admissions/:admissionId/wristbands',
+  noStore,
+  requireAuth,
+  json,
+  validate({
+    params: admissionParams,
+    body: Joi.object({
+      replaceExisting: Joi.boolean().strict().default(false),
+      expectedWristbandId: Joi.when('replaceExisting', {
+        is: true,
+        then: id.required(),
+        otherwise: Joi.forbidden(),
+      }),
+    }),
+  }),
+  endpoint(async (req) => [
+    201,
+    await service.issueWristband({ ...context(req), ...req.params, ...req.body }),
+  ])
+);
+router.post(
+  '/admissions/:admissionId/wristbands/reprint',
+  noStore,
+  requireAuth,
+  json,
+  validate({
+    params: admissionParams,
+    body: Joi.object({ wristbandId: id.required() }),
+  }),
+  endpoint(async (req) => [
+    200,
+    await service.reprintWristband({ ...context(req), ...req.params, ...req.body }),
+  ])
+);
+router.post(
+  '/wristbands/resolve',
+  noStore,
+  requireAuth,
+  json,
+  validate({
+    body: Joi.object({
+      qrPayload: Joi.string()
+        .pattern(/^ms:wristband:[A-Za-z0-9_-]{43}$/)
+        .messages({ 'string.pattern.base': 'Enter a valid wristband code.' })
+        .required(),
+    }),
+  }),
+  endpoint(async (req) => [200, await service.resolveWristband({ ...context(req), ...req.body })])
 );
 
 export default router;

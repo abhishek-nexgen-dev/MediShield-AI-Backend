@@ -58,6 +58,8 @@ const envSchema = Joi.object({
   JWT_REFRESH_TTL: Joi.string().trim().min(1).default('7d'),
   JWT_SIGNING_KEY_FILE: Joi.string().trim().allow('').optional(),
   IDENTIFIER_HMAC_KEY_FILE: Joi.string().trim().allow('').optional(),
+  WRISTBAND_TOKEN_KEY: Joi.string().trim().min(32).allow('').optional(),
+  WRISTBAND_TTL_HOURS: Joi.number().integer().positive().default(168),
 
   SUPABASE_URL: Joi.string()
     .trim()
@@ -209,6 +211,8 @@ export const config = deepFreeze({
     jwtRefreshTtl: env.JWT_REFRESH_TTL,
     jwtSigningKeyFile: env.JWT_SIGNING_KEY_FILE || undefined,
     identifierHmacKeyFile: env.IDENTIFIER_HMAC_KEY_FILE || undefined,
+    wristbandTokenKey: env.WRISTBAND_TOKEN_KEY || undefined,
+    wristbandTtlHours: env.WRISTBAND_TTL_HOURS,
   },
   supabase: {
     url: env.SUPABASE_URL || undefined,
