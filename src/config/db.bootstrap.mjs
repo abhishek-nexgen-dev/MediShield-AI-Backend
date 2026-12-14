@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import pg from 'pg';
 import DOTENV from '../constant/dotenv.constant.mjs';
-import { pool } from './db.config.mjs';
+import { pool, withTransaction } from './db.config.mjs';
 
 const { Client } = pg;
 
@@ -177,6 +177,21 @@ export async function ensureDatabaseAndSchema() {
     await pool.query(schemaSql);
     schemaInitialized = true;
     console.log(`[db] Initialized schema "${schemaName}" from schema.sql.`);
+  } else {
+    const wardLink = await pool.query(
+      `SELECT to_regclass($1) IS NOT NULL AS present, EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = to_regclass($1) AND conname = 'fk_reception_queue_requested_ward'
+      ) AS migrated`,
+      [`${schemaName}.reception_queue`]
+    );
+    if (wardLink.rows[0].present && !wardLink.rows[0].migrated) {
+      const migration = await readFile(
+        resolve('migrations/001-reception-requested-ward.sql'),
+        'utf8'
+      );
+      await withTransaction((client) => client.query(migration));
+    }
   }
 
   if (pgvectorActive) {

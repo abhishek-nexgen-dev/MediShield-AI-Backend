@@ -635,6 +635,7 @@ CREATE TABLE reception_queue (
     hospital_id uuid NOT NULL REFERENCES hospitals(id),
     patient_link_id uuid NOT NULL,
     department_id uuid,
+    requested_ward_id uuid,
     queue_number text NOT NULL,
     queue_date date NOT NULL,
     status text NOT NULL DEFAULT 'WAITING' CHECK (status IN ('WAITING', 'IN_REVIEW', 'APPROVED', 'REJECTED', 'ADMITTED', 'COMPLETED', 'CANCELLED')),
@@ -2831,6 +2832,9 @@ ALTER TABLE consent_events ADD CONSTRAINT fk_consent_events_016 FOREIGN KEY (hos
 ALTER TABLE reception_queue ADD CONSTRAINT fk_reception_queue_017 FOREIGN KEY (hospital_id, patient_link_id) REFERENCES hospital_patient_links (hospital_id, id) ON DELETE RESTRICT;
 
 ALTER TABLE reception_queue ADD CONSTRAINT fk_reception_queue_018 FOREIGN KEY (hospital_id, department_id) REFERENCES departments (hospital_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE reception_queue ADD CONSTRAINT fk_reception_queue_requested_ward
+    FOREIGN KEY (hospital_id, requested_ward_id) REFERENCES wards (hospital_id, id) ON DELETE RESTRICT;
 
 ALTER TABLE reception_queue ADD CONSTRAINT fk_reception_queue_019 FOREIGN KEY (hospital_id, assigned_membership_id) REFERENCES memberships (hospital_id, id) ON DELETE RESTRICT;
 

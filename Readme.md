@@ -9,13 +9,13 @@ Express and PostgreSQL API for the MediShield AI prototype. The current web appl
 | Authentication | General login, refresh, sign-out, current user, and password recovery APIs are available. The web staff flow uses a server-backed session for the active role and hospital, with switching limited to active memberships. |
 | Hospital onboarding | Hospital registration creates an application and a pending applicant. The Super Admin can see details, record decisions, and approve an application to provision the hospital and activate the applicant. |
 | Application deletion | An authorized Super Admin can remove an unprovisioned application from the queue. The application, reviews, and audit history are preserved. Deleted applications are excluded from the dashboard and queue. |
-| Hospital operations | Hospital profile, admin dashboard, ward occupancy, and bed availability reads are available. Reception can look up, review, and register patients in the selected hospital. Registration returns a provisional hospital patient ID and MRN and flags possible duplicates for review. Inventory edits, admission, transfer, and discharge APIs are pending. |
+| Hospital operations | Hospital profile, dashboard, ward occupancy, and bed availability reads are available. Reception can look up, review, and register patients, request clinician approval, assign an approved patient to an available bed, and list active admissions. Inventory edits, wristbands, transfer, and discharge APIs are pending. |
 | Patient portal | The frontend uses synthetic data. Patient verification, record linking, and APIs for released patient records are pending. |
 
 ## Resume work
 
-1. Build the Admit Patient and active admissions APIs. Use the local ID from the [reception API](src/api/v1/Patient/patient.api.doc.md) and the selected bed from the [inventory API](src/api/v1/Hospital/ward-bed-inventory.api.doc.md). Derive hospital scope and role from verified `req.auth.staffContext`. See the [frontend to-do](https://github.com/abhishek-nexgen-dev/MediShield-AI/blob/main/todo.md#next-milestone-from-staff-sign-in-to-patient-admission).
-2. Create an admission and assign its bed in one transaction. The database schema links admissions and beds to the same hospital and prevents overlapping assignments. Verify that simultaneous requests for the same bed create one admission and assignment. During transfer or discharge, close the previous assignment and keep a cleaning bed unavailable until staff mark it ready. See the [backend schema](schema.sql).
+1. Build admission wristband printing and reprinting using the persisted admission ID. Use the recorded scope in the [admission API guide](src/api/v1/Admission/admission.api.doc.md) and the [frontend to-do](https://github.com/abhishek-nexgen-dev/MediShield-AI/blob/main/todo.md#next-milestone-from-staff-sign-in-to-patient-admission).
+2. During transfer or discharge, close the previous assignment and keep a cleaning bed unavailable until staff mark it ready. See the [backend schema](schema.sql).
 3. Follow with transfer, discharge, and verified patient record access. The frontend to-do tracks the order and the acceptance checks. Update the matching API documentation as endpoints are added.
 
 ## Local verification
@@ -31,3 +31,5 @@ Run `pnpm test` and `pnpm lint`. Use fictional data and disable outbound email f
 - [Super Admin applications and dashboard](src/api/v1/Platform/platform.api.doc.md)
 - [Reception patient search, details, and registration](src/api/v1/Patient/patient.api.doc.md)
 - [Ward occupancy and bed availability](src/api/v1/Hospital/ward-bed-inventory.api.doc.md)
+- [Admission review and bed assignment](src/api/v1/Admission/admission.api.doc.md)
+- [Fast2SMS WhatsApp notifications and reminders](src/api/v1/WhatsApp/whatsapp.api.doc.md)

@@ -3172,6 +3172,8 @@ Query: status?, cursor?, limit?
 
 ##### M04.09 — `POST /admissions`
 
+The web reception workflow uses the assigned doctor’s ward-scoped approval, the local patient ID, the selected bed, and an idempotency key. See the [live admission contract](src/api/v1/Admission/admission.api.doc.md). Direct doctor admission remains planned.
+
 **Authorization:** DOCTOR or intake staff with an authorized admission decision and bed scope  
 **Success:** HTTP 201
 
@@ -3201,6 +3203,8 @@ Query: status?, cursor?, limit?
 **Errors / constraints:** 409 BED_OCCUPIED; 422 INVALID_DOCTOR_ASSIGNMENT or ADMISSION_AUTHORIZATION_REQUIRED. Reception must reference a valid clinician-approved admission decision (M03A); add `admissionDecisionId` to reception requests. Direct doctor requests require the clinician permission and assignment. Consume the decision atomically with the bed assignment.
 
 ##### M04.10 — `GET /admissions`
+
+The current reception list shows active and discharge-pending admissions in the selected hospital. See the [live admission contract](src/api/v1/Admission/admission.api.doc.md).
 
 **Authorization:** Assigned staff  
 **Success:** HTTP 200

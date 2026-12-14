@@ -75,6 +75,17 @@ const envSchema = Joi.object({
   SMTP_PASS: Joi.string().allow('').optional(),
   MAIL_FROM: Joi.string().trim().default('MediShield AI <no-reply@medishield.local>'),
 
+  FAST2SMS_WHATSAPP_ENABLED: envBoolean(false),
+  FAST2SMS_API_KEY: Joi.string().trim().allow('').optional(),
+  FAST2SMS_WHATSAPP_PHONE_NUMBER_ID: Joi.string().trim().pattern(/^\d+$/).allow('').optional(),
+  FAST2SMS_WHATSAPP_NOTIFICATION_TEMPLATE_ID: Joi.string()
+    .trim()
+    .pattern(/^\d+$/)
+    .allow('')
+    .optional(),
+  FAST2SMS_WHATSAPP_REMINDER_TEMPLATE_ID: Joi.string().trim().pattern(/^\d+$/).allow('').optional(),
+  WHATSAPP_CONTACT_HMAC_KEY: Joi.string().min(32).allow('').optional(),
+
   SUPER_ADMIN_AUTO_BOOTSTRAP: envBoolean(true),
   SUPER_ADMIN_EMAIL: Joi.string()
     .trim()
@@ -96,6 +107,17 @@ const envSchema = Joi.object({
       return helpers.message(
         `DB_POOL_MIN (${value.DB_POOL_MIN}) cannot exceed DB_POOL_MAX (${value.DB_POOL_MAX})`
       );
+    }
+
+    if (value.FAST2SMS_WHATSAPP_ENABLED) {
+      const missing = [
+        'FAST2SMS_API_KEY',
+        'FAST2SMS_WHATSAPP_NOTIFICATION_TEMPLATE_ID',
+        'FAST2SMS_WHATSAPP_REMINDER_TEMPLATE_ID',
+        'WHATSAPP_CONTACT_HMAC_KEY',
+      ].filter((name) => !value[name]);
+      if (missing.length)
+        return helpers.message(`Missing WhatsApp configuration: ${missing.join(', ')}`);
     }
 
     const hasUrl = Boolean(value.DATABASE_URL);
@@ -201,6 +223,16 @@ export const config = deepFreeze({
     user: env.SMTP_USER || undefined,
     pass: env.SMTP_PASS || undefined,
     from: env.MAIL_FROM,
+  },
+  whatsapp: {
+    enabled: env.FAST2SMS_WHATSAPP_ENABLED,
+    apiKey: env.FAST2SMS_API_KEY || undefined,
+    phoneNumberId: env.FAST2SMS_WHATSAPP_PHONE_NUMBER_ID || undefined,
+    templates: {
+      NOTIFICATION: env.FAST2SMS_WHATSAPP_NOTIFICATION_TEMPLATE_ID || undefined,
+      REMINDER: env.FAST2SMS_WHATSAPP_REMINDER_TEMPLATE_ID || undefined,
+    },
+    contactHmacKey: env.WHATSAPP_CONTACT_HMAC_KEY || undefined,
   },
   superAdmin: {
     autoBootstrap: env.SUPER_ADMIN_AUTO_BOOTSTRAP,
