@@ -8,7 +8,7 @@ const queueFields = `
   w.name AS "wardName", l.mrn, coalesce(l.local_display_name, p.display_name,
   concat_ws(' ', p.given_name, p.family_name)) AS "patientName"`;
 
-async function scoped({ auth, expectedHospitalId }, role, action) {
+export async function scoped({ auth, expectedHospitalId }, role, action) {
   const staff = auth?.staffContext;
   if (staff?.role !== role)
     throw new ApiError(403, 'SCOPE_DENIED', 'This operation requires the assigned staff role.');
@@ -21,7 +21,7 @@ async function scoped({ auth, expectedHospitalId }, role, action) {
   });
 }
 
-async function audit(client, staff, userId, action, resourceType, resourceId, requestId) {
+export async function audit(client, staff, userId, action, resourceType, resourceId, requestId) {
   await client.query(
     `INSERT INTO audit_events (hospital_id, actor_user_id, actor_membership_id, action,
       resource_type, resource_id, request_id, outcome)
@@ -229,15 +229,15 @@ function admissionId(hospitalId, userId, key) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-const admissionFields = `
+export const admissionFields = `
   a.id, a.patient_link_id AS "patientId", a.encounter_number AS "encounterNumber", a.version,
-  a.status, a.admitted_at AS "admittedAt"`;
+  a.status, a.admitted_at AS "admittedAt", a.discharged_at AS "dischargedAt"`;
 
-const intakeFields = `l.mrn,
+export const intakeFields = `l.mrn,
   coalesce(l.local_display_name, p.display_name, concat_ws(' ',p.given_name,p.family_name)) AS "patientName",
   b.id AS "bedId", b.label AS "bedLabel", w.name AS "wardName"`;
 
-const admissionWithBed = `FROM admissions a
+export const admissionWithBed = `FROM admissions a
   JOIN hospital_patient_links l ON l.hospital_id = a.hospital_id AND l.id = a.patient_link_id
   JOIN patients p ON p.id = l.patient_id
   LEFT JOIN bed_assignments ba ON ba.hospital_id = a.hospital_id AND ba.admission_id = a.id AND ba.ended_at IS NULL

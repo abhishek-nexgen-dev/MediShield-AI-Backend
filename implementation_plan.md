@@ -2881,6 +2881,8 @@ Query: wardId, status?, cursor?, limit?
 
 ##### M03A.23 — `POST /beds/{bedId}/readiness`
 
+The web ward staff workflow implements cleaning to ready for unoccupied beds in an assigned ward. See the [admission API guide](src/api/v1/Admission/admission.api.doc.md#transfer-discharge-and-visit-history).
+
 **Who can use it:** Assigned WARD_STAFF or authorized ward supervisor  
 **Success:** HTTP 200
 
@@ -3258,6 +3260,8 @@ None
 **Errors / constraints:** 404 ADMISSION_NOT_FOUND.
 
 ##### M04.12 — `POST /admissions/{admissionId}/transfer`
+
+The current web API supports reception transfers in the selected hospital. See the [admission API guide](src/api/v1/Admission/admission.api.doc.md#transfer-discharge-and-visit-history).
 
 **Authorization:** Authorized intake/doctor  
 **Success:** HTTP 200
@@ -3775,6 +3779,8 @@ None — no request body.
 **How it works:** Authenticated download gateway rechecks current grant each fetch; no public storage URL.
 
 ##### M04A.14 — `POST /patients/{patientId}/record-releases`
+
+The current API covers a signed discharge summary of a discharged visit and limits the action to assigned doctors. See the [admission API guide](src/api/v1/Admission/admission.api.doc.md#transfer-discharge-and-visit-history).
 
 **Who can use it:** Assigned DOCTOR or authorized records officer  
 **Success:** HTTP 201
@@ -6086,7 +6092,7 @@ None
 
 **Dependencies:** M04,M05,M10,M13  
 **Owner:** Abhishek  
-**Status:** Planned
+**Status:** Staff discharge workflow and summary releases implemented. The full verified timeline, portal access, amendments, and FHIR export are planned. See the [admission API guide](src/api/v1/Admission/admission.api.doc.md#transfer-discharge-and-visit-history).
 
 **In simple words — Patient history, discharge and record export:** Keep records from multiple visits in one authorized timeline and prepare a discharge summary.
 

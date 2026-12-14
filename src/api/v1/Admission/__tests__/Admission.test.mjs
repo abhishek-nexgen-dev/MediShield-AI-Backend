@@ -254,3 +254,109 @@ describe('Admission wristbands', () => {
     expect(withTransaction).not.toHaveBeenCalled();
   });
 });
+
+describe('Admission lifecycle', () => {
+  const admissionId = '00000000-0000-4000-8000-000000000051';
+  const summaryId = '00000000-0000-4000-8000-000000000052';
+  const wardId = '00000000-0000-4000-8000-000000000053';
+  const path = '/api/v1/admissions/' + admissionId;
+  const transfer = {
+    targetWardId: wardId,
+    targetBedId: payload.bedId,
+    reason: 'Synthetic transfer',
+    expectedVersion: 1,
+  };
+
+  it('denies discharge and summary release to reception and rejects an unassigned doctor', async () => {
+    transactionQuery.mockImplementation(async (sql) => {
+      if (sql.includes('FROM admissions a') && sql.includes('FOR UPDATE'))
+        return { rows: [{ id: admissionId, status: 'ACTIVE', version: 1 }] };
+      return { rows: [], rowCount: 0 };
+    });
+    const body = { summaryId, expectedVersion: 1 };
+    const receptionist = await request(app)
+      .post(path + '/discharge')
+      .set('Authorization', bearer('RECEPTIONIST'))
+      .set('Idempotency-Key', key)
+      .send(body);
+    expect(receptionist.status).toBe(403);
+    const release = await request(app)
+      .post('/api/v1/patients/' + payload.patientId + '/record-releases')
+      .set('Authorization', bearer('RECEPTIONIST'))
+      .send({
+        sourceType: 'DISCHARGE_SUMMARY',
+        sourceId: summaryId,
+        sourceVersion: 1,
+        audience: 'PATIENT',
+        reason: 'Reviewed patient copy',
+      });
+    expect(release.status).toBe(403);
+    expect(withTransaction).not.toHaveBeenCalled();
+    const unassigned = await request(app)
+      .post(path + '/discharge')
+      .set('Authorization', bearer('DOCTOR'))
+      .set('Idempotency-Key', key)
+      .send(body);
+    expect(unassigned.status).toBe(404);
+    expect(transactionQuery.mock.calls.some(([sql]) => sql.includes('UPDATE admissions'))).toBe(
+      false
+    );
+  });
+
+  it('rejects stale transfer decisions before touching assignments or beds', async () => {
+    transactionQuery.mockImplementation(async (sql) => ({
+      rows: sql.includes('FROM admissions a')
+        ? [{ id: admissionId, version: 2, status: 'ACTIVE' }]
+        : [],
+    }));
+    const result = await request(app)
+      .post(path + '/transfer')
+      .set('Authorization', bearer('RECEPTIONIST'))
+      .send(transfer);
+    expect(result.status).toBe(409);
+    expect(result.body.error.code).toBe('VERSION_CONFLICT');
+    expect(transactionQuery.mock.calls.some(([sql]) => sql.includes('bed_assignments'))).toBe(
+      false
+    );
+  });
+
+  it('does not close bed, device, or wristband assignments while an unresolved dose remains', async () => {
+    transactionQuery.mockImplementation(async (sql) => {
+      if (sql.includes('FROM admissions a') && sql.includes('FOR UPDATE'))
+        return { rows: [{ id: admissionId, version: 1, status: 'ACTIVE' }] };
+      if (sql.includes('JOIN care_assignments')) return { rows: [], rowCount: 1 };
+      if (sql.includes('FROM discharge_summaries'))
+        return { rows: [{ id: summaryId, status: 'SIGNED' }] };
+      if (sql.includes('FROM medication_dose_events')) return { rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    });
+    const result = await request(app)
+      .post(path + '/discharge')
+      .set('Authorization', bearer('DOCTOR'))
+      .set('Idempotency-Key', key)
+      .send({ summaryId, expectedVersion: 1 });
+    expect(result.status).toBe(409);
+    expect(result.body.error.code).toBe('ACTIVE_DOSE_REVIEW_REQUIRED');
+    expect(
+      transactionQuery.mock.calls.some(([sql]) =>
+        /UPDATE (bed_assignments|device_assignments|wristbands|admissions)/.test(sql)
+      )
+    ).toBe(false);
+  });
+
+  it('does not allow a ward worker to make an occupied bed ready', async () => {
+    transactionQuery.mockImplementation(async (sql) => {
+      if (sql.includes('FROM beds b JOIN wards'))
+        return { rows: [{ readiness: 'CLEANING', version: 2 }] };
+      if (sql.includes('FROM bed_assignments')) return { rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    });
+    const result = await request(app)
+      .post('/api/v1/beds/' + payload.bedId + '/readiness')
+      .set('Authorization', bearer('WARD_STAFF'))
+      .send({ status: 'READY', expectedVersion: 2, reason: 'Cleaning completed' });
+    expect(result.status).toBe(409);
+    expect(result.body.error.code).toBe('BED_OCCUPIED');
+    expect(transactionQuery.mock.calls.some(([sql]) => sql.includes('UPDATE beds'))).toBe(false);
+  });
+});

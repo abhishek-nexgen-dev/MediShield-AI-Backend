@@ -43,6 +43,28 @@ The QR contains an opaque `ms:wristband:<token>` payload. PostgreSQL stores its 
 | `422 ADMISSION_CLOSED` | The admission is ineligible for issue or reprint. |
 | `503 WRISTBANDS_UNCONFIGURED` | The backend has no issuance key. |
 
+## Transfer, discharge, and visit history
+
+These endpoints use the selected hospital and return `Cache-Control: no-store`. Reads with pagination accept `cursor` and `limit`, with a default of 20 and a maximum of 100. Use `nextCursor` to request the next page. A doctor needs an active assignment to the admission or its current ward. For discharged visits, the last bed assignment identifies the ward.
+
+| Endpoint | Who can use it | Request and result |
+| --- | --- | --- |
+| `GET /api/v1/patients/{patientId}/visits` | Receptionist | Lists the local patient’s visits, including closed ones, with admission and discharge times. |
+| `GET /api/v1/admissions/{admissionId}/bed-history` | Receptionist or assigned doctor | Lists timestamped bed assignments with ward and bed labels. An open assignment has a null end time. |
+| `POST /api/v1/admissions/{admissionId}/transfer` | Receptionist | Send `targetWardId`, `targetBedId`, `reason`, and the admission’s `expectedVersion`. Returns the new assignment location and admission version. |
+| `GET /api/v1/doctor/admissions` | Assigned doctor | Lists assigned active, discharge-pending, and discharged admissions. `GET /api/v1/admissions/{admissionId}` also supplies the most recent discharge summary to the assigned doctor. Reception receives operational admission data. |
+| `POST /api/v1/admissions/{admissionId}/discharge-summaries` | Assigned doctor | Send `reason` to create a draft. The same draft and reason replay with `200`. |
+| `PATCH /api/v1/discharge-summaries/{summaryId}` | Assigned doctor | Send the summary’s `expectedVersion`, `summaryText`, and `dischargeInstructions`. Optional fields are `diagnosisSummary` and `followUpInstructions`. Returns the updated draft. |
+| `POST /api/v1/discharge-summaries/{summaryId}/sign` | Assigned doctor | Send the summary’s `expectedVersion` and `reviewed` set to `true`. A UUID v4 `Idempotency-Key` is required. Returns the signed summary, which is protected from edits. |
+| `POST /api/v1/admissions/{admissionId}/discharge` | Assigned doctor | Send the admission’s `expectedVersion` and signed `summaryId` with a UUID v4 `Idempotency-Key`. Returns the admission’s status, discharge time, and version. |
+| `POST /api/v1/patients/{patientId}/record-releases` | Assigned doctor | For a discharged visit, send `sourceType` as `DISCHARGE_SUMMARY`, the summary ID as `sourceId`, its returned `version` as `sourceVersion`, `audience` as `PATIENT`, and a `reason`. Returns the release ID and status. An existing active release replays with `200`. |
+| `GET /api/v1/ward/beds/cleaning` | Assigned ward staff | Lists unoccupied beds in cleaning in assigned wards. Each item has a bed ID, label, ward, and version. |
+| `POST /api/v1/beds/{bedId}/readiness` | Assigned ward staff | Send `status` as `READY`, the bed’s `expectedVersion`, and a `reason`. Returns the new readiness and version. |
+
+Transfer closes the old assignment and makes the new one in the same transaction. It blocks reserved, in-progress, and review-required doses. Signing and discharge also block scheduled doses. These operations return `409 ACTIVE_DOSE_REVIEW_REQUIRED` while review is needed. Discharge also requires the latest signed summary, ends device assignments, revokes the wristband, and completes a linked reception queue entry. Transfer and discharge put the vacated bed into `CLEANING` if its stored readiness was `READY`. Beds in maintenance or out of service retain that status. Cleaning beds remain unavailable until ward staff mark them ready.
+
+Version conflicts return `409 VERSION_CONFLICT`. Idempotent sign and discharge retries with the same actor, key, and payload return the saved result. A changed payload returns `409 IDEMPOTENCY_CONFLICT`. Concurrent transfer attempts to one bed leave a single open assignment. The other staff member sees `409 BED_OCCUPIED`. Release records are persisted for future verified patient access.
+
 ## Database and verification
 
 New databases include the request’s ward reference in `schema.sql`. The API bootstrap applies the [additive migration](../../../../migrations/001-reception-requested-ward.sql) to existing schemas that have the reception queue. It preserves older rows with a null ward reference. The API uses existing ward and bed inventory and PostgreSQL assignment constraints.
